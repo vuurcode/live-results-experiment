@@ -32,7 +32,8 @@ run_go() {
 
 (
   until curl -fs -o /dev/null http://localhost:8080/api/matches; do sleep 1; done
-  run_go /app/src/backend/src backend ./cmd/server
+  # the key a marathon live results forwarder sends in development (src/marathon-live-results-forwarder)
+  BACKEND_MARATHON_LIVE_RESULTS_API_KEY=${BACKEND_MARATHON_LIVE_RESULTS_API_KEY:-dev-marathon-key} run_go /app/src/backend/src backend ./cmd/server
 ) &
 
 # The experimental DTS sign-in service (docs/dts.md); its sessions are throwaway in development.

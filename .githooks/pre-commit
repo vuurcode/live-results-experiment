@@ -23,6 +23,7 @@ go_module() {
 go_module src/backend/src
 go_module src/mockserver
 go_module src/dts
+go_module src/marathon-live-results-forwarder
 
 if touched src/frontend/; then
 	echo "pre-commit: src/frontend"

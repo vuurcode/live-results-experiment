@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marathon live results forwarder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Marathon live results forwarder</h1>
+    <p class="hint">Sends a live timing stream to the web server. Closing the window of the program stops it.</p>
+
+    <form id="form" novalidate>
+      <fieldset id="fields" disabled>
+        <legend>Source</legend>
+        <label>Host <input id="sourceHost" autocomplete="off" spellcheck="false" required></label>
+        <label class="port">Port <input id="sourcePort" type="number" min="1" max="65535" required></label>
+      </fieldset>
+      <fieldset id="serverFields" disabled>
+        <legend>Web server</legend>
+        <label>Host name <input id="server" autocomplete="off" spellcheck="false" placeholder="results.example.org" required></label>
+        <label>API key <input id="apiKey" type="password" autocomplete="off" spellcheck="false" aria-describedby="keyHint"></label>
+        <p id="keyHint" class="hint"></p>
+      </fieldset>
+      <div class="buttons">
+        <button id="connect" type="submit" disabled>Connect</button>
+        <button id="disconnect" type="button" disabled>Disconnect</button>
+      </div>
+    </form>
+
+    <p id="phase" role="status">Loading</p>
+    <p id="problem" role="alert"></p>
+
+    <dl>
+      <dt>Source</dt><dd id="source">-</dd>
+      <dt>Web server</dt><dd id="web">-</dd>
+      <dt>From source</dt><dd id="received">-</dd>
+      <dt>To web server</dt><dd id="sent">-</dd>
+      <dt>Waiting</dt><dd id="waiting">-</dd>
+      <dt>Not delivered</dt><dd id="lost">-</dd>
+      <dt>Last sent</dt><dd id="lastSent">-</dd>
+      <dt>Competition</dt><dd id="competition">-</dd>
+    </dl>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -6,6 +6,7 @@ example.json
 /container-data/
 /src/mockserver/data/*
 /src/mockserver/live-results-mockserver
+/src/marathon-live-results-forwarder/dist/
 /session-export/
 /.env.prod
 /agents.local.md

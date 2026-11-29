@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light dark;
+  font: 15px/1.4 system-ui, sans-serif;
+}
+
+/* stated, not left to the canvas, so that contrast can be measured in both colour schemes */
+body {
+  background: Canvas;
+  color: CanvasText;
+}
+
+main {
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  border: 1px solid GrayText;
+  border-radius: 4px;
+}
+
+label {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+}
+
+fieldset:first-of-type label {
+  flex: 1 1 12rem;
+}
+
+fieldset:first-of-type label.port {
+  flex: 0 1 6rem;
+}
+
+input,
+button {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.buttons button {
+  flex: 1;
+  min-height: 2.25rem;
+}
+
+#phase {
+  font-weight: 600;
+}
+
+#problem {
+  color: light-dark(#a4161a, #ff9a9e);
+  overflow-wrap: anywhere;
+}
+
+/* takes no room, but stays there: an alert that appears together with its text is not always read out */
+#problem:empty {
+  margin: 0;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.15rem 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

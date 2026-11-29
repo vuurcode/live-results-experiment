@@ -30,10 +30,10 @@ npm audit --audit-level=high       # what CI runs
   files; the full suite never runs from here (CI does that).
 - Playwright: its version is also pinned in the root `Containerfile` (`PLAYWRIGHT_VERSION`); keep the two equal.
 
-## 2. Go modules (`src/backend/src` and `src/mockserver`)
+## 2. Go modules (`src/backend/src`, `src/mockserver`, `src/dts` and `src/marathon-live-results-forwarder`)
 
 ```bash
-cd src/backend/src   # then again in src/mockserver
+cd src/backend/src   # then again in src/mockserver, src/dts and src/marathon-live-results-forwarder
 go list -m -u all                  # what has a newer version
 go get -u ./... && go mod tidy
 go mod verify

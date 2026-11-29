@@ -110,6 +110,31 @@ jobs:
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
 
+  marathon-live-results-forwarder:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/marathon-live-results-forwarder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/marathon-live-results-forwarder/go.mod
+          cache-dependency-path: src/marathon-live-results-forwarder/go.mod # standard library only: no go.sum, so the build cache is keyed on go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: src/marathon-live-results-forwarder
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test -race ./...
+      # the programs for all the systems it runs on
+      - run: ./build.sh
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
+
   # Containerfiles, shell scripts and the workflows themselves.
   lint:
     runs-on: ubuntu-latest
@@ -126,7 +151,7 @@ jobs:
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: prod/Containerfile
-      - run: shellcheck dev-services.sh entrypoint.sh .githooks/pre-commit src/frontend/e2e/nginx-check.sh
+      - run: shellcheck dev-services.sh entrypoint.sh .githooks/pre-commit src/frontend/e2e/nginx-check.sh src/marathon-live-results-forwarder/build.sh
       - name: zizmor
         # Security audit of the workflows (unpinned actions, template injection, excessive permissions)
         run: pipx run zizmor==1.30.1 --min-severity medium .github
