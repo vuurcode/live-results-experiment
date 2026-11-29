@@ -2,14 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/catalog"
 	"github.com/vuurcode/live-results-experiment/backend/internal/ratelimit"
@@ -42,13 +36,14 @@ func (a *RecordingsAPI) register(mux *http.ServeMux) {
 	if a == nil || a.Key == "" {
 		return
 	}
+	guard := bearer{a.Key, a.Limiter, a.ClientIPHeader}.guard
 	if a.Store != nil {
-		mux.HandleFunc("GET /api/recordings", a.guard(a.list))
-		mux.HandleFunc("GET /api/recordings/{id}", a.guard(a.download))
-		mux.HandleFunc("DELETE /api/recordings/{id}", a.guard(a.remove))
+		mux.HandleFunc("GET /api/recordings", guard(a.list))
+		mux.HandleFunc("GET /api/recordings/{id}", guard(a.download))
+		mux.HandleFunc("DELETE /api/recordings/{id}", guard(a.remove))
 	}
 	if a.Inject != nil {
-		mux.HandleFunc("PUT /api/competitions/today/{id}", a.guard(a.inject))
+		mux.HandleFunc("PUT /api/competitions/today/{id}", guard(a.inject))
 	}
 }
 
@@ -65,47 +60,13 @@ func (a *RecordingsAPI) inject(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// guard checks the key; a request without the right one is rate limited per client address, so guessing the key is slow
-// while a client with the key is never refused for asking too often.
-func (a *RecordingsAPI) guard(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		if !a.authorized(req) {
-			if a.Limiter != nil {
-				release, wait, ok := a.Limiter.Acquire(clientKey(req, a.ClientIPHeader))
-				if !ok {
-					w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-					http.Error(w, "too many requests", http.StatusTooManyRequests)
-					return
-				}
-				release()
-			}
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		next(w, req)
-	}
-}
-
-// authorized compares the bearer token with the key in constant time (over hashes, so the length does not leak).
-func (a *RecordingsAPI) authorized(req *http.Request) bool {
-	token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if !ok {
-		return false
-	}
-	got, want := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(a.Key))
-	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
-}
-
 func (a *RecordingsAPI) list(w http.ResponseWriter, _ *http.Request) {
 	infos, err := a.Store.List()
 	if err != nil {
 		http.Error(w, "cannot list the recordings", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(infos)
+	reply(w, infos)
 }
 
 func (a *RecordingsAPI) download(w http.ResponseWriter, req *http.Request) {

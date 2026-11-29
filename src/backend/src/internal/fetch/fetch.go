@@ -36,7 +36,9 @@ type UserAgent interface {
 
 // Fetcher polls the upstream for one competition and feeds its sink.
 type Fetcher struct {
-	URL      string
+	URL string
+	// Read, when set, gives the reply instead of a request to URL: the document of a marathon the backend receives itself.
+	Read     func() []byte
 	Interval func() time.Duration // asked before every wait, so the pace can follow the competition
 	Sink     Sink
 	UA       UserAgent
@@ -61,27 +63,36 @@ type Fetcher struct {
 
 type feedState struct{ state, message string }
 
-func (f *Fetcher) once(ctx context.Context) error {
+// reply asks the data source for the competition.
+func (f *Fetcher) reply(ctx context.Context) (body []byte, contentType string, err error) {
+	if f.Read != nil {
+		return f.Read(), "", nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	if ua := f.UA.Get(); ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
 	resp, err := f.Client.Do(req)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return &statusError{code: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header)}
+		return nil, "", &statusError{code: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header)}
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	return body, resp.Header.Get("Content-Type"), err
+}
+
+func (f *Fetcher) once(ctx context.Context) error {
+	body, contentType, err := f.reply(ctx)
 	if err != nil {
 		return err
 	}
@@ -93,7 +104,7 @@ func (f *Fetcher) once(ctx context.Context) error {
 	}
 	var raw results.RawData
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return fmt.Errorf("decode (content type %q): %w", resp.Header.Get("Content-Type"), err)
+		return fmt.Errorf("decode (content type %q): %w", contentType, err)
 	}
 	// A recording holds what is live, plus the reply that follows the last live one, which has the final results.
 	live := raw.Live()

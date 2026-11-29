@@ -22,6 +22,30 @@ func snapshot(laps int, withTime bool) *results.Processed {
 	}}}
 }
 
+func TestACorrectionBeforeTheFirstTimeIsSent(t *testing.T) {
+	for what, change := range map[string]func(c *results.Competitor){
+		"name":         func(c *results.Competitor) { c.Name = "C1 corrected" },
+		"start number": func(c *results.Competitor) { c.StartNumber = "99" },
+		"laps":         func(c *results.Competitor) { c.LapsCount = 3 },
+	} {
+		s := New(slog.Default())
+		s.Update(snapshot(0, false))
+		changed := snapshot(0, false)
+		change(&changed.Distances[0].Competitors[0])
+		if res := s.Update(changed); len(res.CompUpdates) != 1 {
+			t.Errorf("a new %s was not sent", what)
+		}
+	}
+	// a reply without times does not take away the times that are shown
+	s := New(slog.Default())
+	s.Update(snapshot(2, true))
+	gone := snapshot(2, false)
+	gone.Distances[0].Competitors[0].Name = "C1 corrected"
+	if res := s.Update(gone); len(res.CompUpdates) != 0 {
+		t.Errorf("times were taken away: %+v", res.CompUpdates)
+	}
+}
+
 // repeat updates the store with the same reply n times and returns the last result.
 func repeat(s *Store, curr *results.Processed, n int) Result {
 	var res Result

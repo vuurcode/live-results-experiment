@@ -101,6 +101,33 @@ func TestADayThatIsRecordedAlreadyIsNotRecordedAgain(t *testing.T) {
 	}
 }
 
+// A marathon keeps its id when its forwarder comes back, so what comes after a quiet hour belongs to the same day.
+func TestAMarathonCarriesOnInADayThatIsPacked(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	const id = "marathon-20260308-abcd1234"
+	const name = id + "_2026-03-08"
+	r := s.Open(id)
+	r.Add([]byte(`{"a":1}`))
+	r.AddMessages("s1", []string{"{ZR}"})
+	age(t, s, name, 2*time.Hour)
+	s.Sweep()
+	if infos, _ := s.List(); len(infos) != 1 || infos[0].State != "complete" {
+		t.Fatalf("not packed: %+v", infos)
+	}
+
+	*now = now.Add(time.Hour)
+	r.AddMessages("s2", []string{"{ZS}"})
+	r.Add([]byte(`{"a":2}`))
+	infos, _ := s.List()
+	if len(infos) != 1 || infos[0].State != "recording" || infos[0].Snapshots != 2 {
+		t.Fatalf("got %+v", infos)
+	}
+	log, err := os.ReadFile(filepath.Join(s.dir, name, logName))
+	if err != nil || !strings.Contains(string(log), "{ZR}") || !strings.Contains(string(log), "{ZS}") {
+		t.Errorf("log = %q, %v", log, err)
+	}
+}
+
 // age makes the snapshots of a recording as old as d is on the store's clock.
 func age(t *testing.T, s *Store, name string, d time.Duration) {
 	t.Helper()
@@ -365,5 +392,42 @@ func TestLatestIsTheNewestSnapshotOfTheNewestDay(t *testing.T) {
 	var none *Store
 	if none.Latest("m1") != nil {
 		t.Fatal("a nil store has nothing")
+	}
+}
+
+func TestTheMarathonLogIsKeptAndAnonymizedInDownloads(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	r := s.Open("marathon-1")
+	r.AddMessages("sess", []string{"{D,1,11,,Jane Doe,Acme}", "{S,1,1,1,400,31000,31000,False,1,0}"})
+	name := "marathon-1_2026-03-08"
+	download := func() string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := s.Write(&b, name); err != nil {
+			t.Fatal(err)
+		}
+		return readArchive(t, b.Bytes())[name+"/marathon.log"]
+	}
+	want := "2026-03-08T10:00:00.000Z\tsess\t{D,1,11,,Competitor 1,}\n2026-03-08T10:00:00.000Z\tsess\t{S,1,1,1,400,31000,31000,False,1,0}\n"
+	if got := download(); got != want {
+		t.Errorf("log of a recording that is going = %q", got)
+	}
+	infos, err := s.List()
+	if err != nil || len(infos) != 1 || infos[0].Bytes == 0 || infos[0].State != "recording" {
+		t.Fatalf("list = %+v, %v", infos, err)
+	}
+	// without any snapshot the log is still packed and kept
+	*now = now.Add(24 * time.Hour)
+	age(t, s, name, 2*time.Hour)
+	if err := os.Chtimes(filepath.Join(s.dir, name, "marathon.log"), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s.Finish("marathon-1")
+	s.Sweep()
+	if infos, _ := s.List(); len(infos) != 1 || infos[0].State != "complete" {
+		t.Fatalf("after the sweep: %+v", infos)
+	}
+	if got := download(); got != want {
+		t.Errorf("log of a complete recording = %q", got)
 	}
 }

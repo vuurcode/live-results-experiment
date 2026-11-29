@@ -19,6 +19,7 @@ import (
 	_ "time/tzdata" // the scratch container has no zoneinfo; competitions carry their own time zone
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/config"
+	"github.com/vuurcode/live-results-experiment/backend/internal/marathon"
 	"github.com/vuurcode/live-results-experiment/backend/internal/source"
 )
 
@@ -54,6 +55,7 @@ type competition struct {
 	Extra           string `json:"extra,omitempty"`
 	AllowToSendLive bool   `json:"allowToSendLive"`
 	Venue           venue  `json:"venue"`
+	Source          string `json:"source,omitempty"` // "marathon" for a competition the backend receives itself
 
 	zone *time.Location
 	from time.Time
@@ -180,10 +182,48 @@ const maxCacheAge = time.Hour
 // venuesCacheAge is how long venues are kept: they practically never change.
 const venuesCacheAge = 365 * 24 * time.Hour
 
+// pushedSource marks the pushed competitions in the list.
+const pushedSource = "marathon"
+
+var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// pushedCompetition is a competition the backend receives itself as the list has it.
+func pushedCompetition(p marathon.Competition) *competition {
+	city := p.Place
+	if city == "" {
+		city = "Marathon"
+	}
+	return &competition{
+		ID: p.ID, Code: p.ID, Name: p.Name, Source: pushedSource,
+		Start: p.Start.UTC().Format(time.RFC3339), zone: time.UTC, from: p.Start, to: p.Start,
+		Venue: venue{Code: pushedSource + "-" + slugRe.ReplaceAllString(strings.ToLower(city), "-"), Name: city, City: city},
+	}
+}
+
+func (c *Catalog) pushedList() []marathon.Competition {
+	if c.Pushed == nil {
+		return nil
+	}
+	return c.Pushed()
+}
+
+func (c *Catalog) findPushed(id string) (marathon.Competition, bool) {
+	for _, p := range c.pushedList() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return marathon.Competition{}, false
+}
+
 // Catalog merges the competitions of the upstreams of a source set. Per upstream it fetches the venues at most once a
 // year and the competitions at most once per TTL (never more than an hour), both lazily on first use. A failed
 // refresh keeps serving the old data.
 type Catalog struct {
+	// Pushed gives the competitions the backend receives itself, which no upstream lists; each is in the list of today
+	// as long as it is given. Nil means there are none. Set it before the catalog is used.
+	Pushed func() []marathon.Competition
+
 	set        *source.Set
 	upstreams  []*upstream
 	country    string
@@ -465,9 +505,26 @@ func (c *Catalog) Ended(id string) bool {
 	return !c.live[id].live // a competition the data source says is live is not over, whatever the list says
 }
 
-// Today lists the competitions whose local days include today, including those that have not started yet, plus every
-// competition of the list the data source says is live, also when the list places it on another day.
+// Today is listToday plus the pushed competitions, which are listed also while no upstream list can be had.
 func (c *Catalog) Today(ctx context.Context) ([]*competition, error) {
+	out, err := c.listToday(ctx)
+	pushed := c.pushedList()
+	if err != nil && len(pushed) == 0 {
+		return nil, err
+	}
+	if out == nil {
+		out = []*competition{}
+	}
+	for _, p := range pushed {
+		out = append(out, pushedCompetition(p))
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].from.Before(out[j].from) })
+	return out, nil
+}
+
+// listToday lists the competitions whose local days include today, including those that have not started yet, plus every
+// competition of the list the data source says is live, also when the list places it on another day.
+func (c *Catalog) listToday(ctx context.Context) ([]*competition, error) {
 	if err := c.refresh(ctx); err != nil {
 		return nil, err
 	}
@@ -524,6 +581,9 @@ func (c *Catalog) Today(ctx context.Context) ([]*competition, error) {
 // Period returns the start and end of a known competition, as the list gives them; ok is false for an id the catalog
 // has not seen.
 func (c *Catalog) Period(id string) (start, end string, ok bool) {
+	if p, found := c.findPushed(id); found {
+		return pushedCompetition(p).Start, "", true
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, found := c.known[id]
@@ -550,6 +610,10 @@ func (c *Catalog) TodayIDs(ctx context.Context) ([]string, error) {
 // request counts as not live. The answer is reused for liveTTL, and callers that arrive while it is being asked share
 // that one request, so the data source sees one request per competition however many callers there are.
 func (c *Catalog) isLive(ctx context.Context, id string) bool {
+	if marathon.IsID(id) { // never asked of the data source, also when it is not or no longer listed
+		p, ok := c.findPushed(id)
+		return ok && p.Live
+	}
 	c.liveMu.Lock()
 	if st, ok := c.live[id]; ok && c.now().Sub(st.at) < liveTTL {
 		c.liveMu.Unlock()
@@ -613,6 +677,9 @@ var ErrBadID = errors.New("invalid competition id")
 func (c *Catalog) Inject(ctx context.Context, id string) error {
 	if !ValidID(id) {
 		return ErrBadID
+	}
+	if marathon.IsID(id) {
+		return ErrNotLive // while it is live it is listed without being pulled in
 	}
 	if err := c.refresh(ctx); err != nil {
 		return err

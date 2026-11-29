@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/config"
+	"github.com/vuurcode/live-results-experiment/backend/internal/marathon"
 	"github.com/vuurcode/live-results-experiment/backend/internal/source"
 )
 
@@ -759,5 +761,73 @@ func TestInjectAddsOnlyLiveCompetitions(t *testing.T) {
 		if m.ID == "hidden" && m.Name != "Hidden event" {
 			t.Errorf("name %q", m.Name)
 		}
+	}
+}
+
+func TestPushedCompetitionsAreListed(t *testing.T) {
+	e := newCatalogEnv(t, comp("a", "DEV", "SpeedSkating.LongTrack", "2026-10-24T09:00:00Z", "2026-10-24T16:00:00Z"))
+	start := e.now.Add(-time.Hour)
+	live := true
+	e.cat.Pushed = func() []marathon.Competition {
+		return []marathon.Competition{{ID: "marathon-1", Name: "Test Cup", Place: "Test Ville", Start: start, Live: live}}
+	}
+	list, err := e.cat.Today(t.Context())
+	if err != nil || len(list) != 2 {
+		t.Fatalf("today = %v, %v", ids(list), err)
+	}
+	i := slices.IndexFunc(list, func(m *competition) bool { return m.ID == "marathon-1" })
+	if m := list[i]; m.Source != "marathon" || m.Venue.Code != "marathon-test-ville" || m.Venue.City != "Test Ville" {
+		t.Errorf("pushed = %+v", m)
+	}
+	// whether it is live comes from the marathon, not from the data source
+	if !e.cat.isLive(t.Context(), "marathon-1") {
+		t.Error("not live")
+	}
+	live = false
+	if e.cat.isLive(t.Context(), "marathon-1") {
+		t.Error("still live")
+	}
+	if s, _, ok := e.cat.Period("marathon-1"); !ok || s != "2026-10-24T11:00:00Z" {
+		t.Errorf("period = %q, %v", s, ok)
+	}
+	if e.cat.Ended("marathon-1") {
+		t.Error("ended")
+	}
+}
+
+func TestPushedCompetitionsAreListedWhileNoListCanBeHad(t *testing.T) {
+	cat, err := New(config.Config{CatalogTTL: time.Hour}, source.NewSet(source.Upstream{CatalogURL: "http://127.0.0.1:1"}), fakeUA{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cat.Today(t.Context()); err == nil {
+		t.Error("want an error without any competition")
+	}
+	cat.Pushed = func() []marathon.Competition { return []marathon.Competition{{ID: "marathon-1", Start: time.Now()}} }
+	if list, err := cat.Today(t.Context()); err != nil || len(list) != 1 || list[0].Venue.City != "Marathon" {
+		t.Errorf("today = %v, %v", ids(list), err)
+	}
+}
+
+// The data source is never asked about a marathon, also not about one that is not or no longer listed.
+func TestAnUnlistedMarathonIsNotAskedUpstream(t *testing.T) {
+	e := newCatalogEnv(t)
+	var asked atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		_, _ = w.Write([]byte(`{"success":true,"name":"X","distances":[]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	e.cat.set = source.NewSet(source.Upstream{DataSourceURL: upstream.URL, CatalogURL: e.cat.upstreams[0].base.String()})
+	e.cat.Pushed = func() []marathon.Competition { return nil }
+	const id = "marathon-20260101-abcd1234"
+	if e.cat.isLive(t.Context(), id) {
+		t.Error("live")
+	}
+	if err := e.cat.Inject(t.Context(), id); !errors.Is(err, ErrNotLive) {
+		t.Errorf("inject = %v", err)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the data source was asked %d times", n)
 	}
 }

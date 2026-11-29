@@ -38,6 +38,10 @@ type Hub struct {
 	client *http.Client
 	ctx    context.Context
 
+	// Local serves the competitions the backend receives itself instead of fetching them; nil means there are none.
+	// Set it before the hub is used.
+	Local Local
+
 	// Ended says whether a competition is over for good; nil means no competition ever is. Set it before the hub is used.
 	Ended func(id string) bool
 
@@ -59,6 +63,19 @@ type Hub struct {
 	quotaFull   bool // whether the last connection was refused for the quota, so that is logged once per period
 }
 
+// Local is a source of competitions inside the backend.
+type Local interface {
+	// Claims reports whether the competition with this id is one of this source.
+	Claims(id string) bool
+	// Document is the competition as the live results API would reply it.
+	Document(id string) []byte
+}
+
+func (m *Hub) local(id string) bool { return m.Local != nil && m.Local.Claims(id) }
+
+// localURL is what clients are told is the data source of a competition the backend receives itself.
+const localURL = "pushed:marathon"
+
 // quotaDays is the length of the rolling window that MaxClients30Days applies to.
 const quotaDays = 30
 
@@ -77,7 +94,9 @@ func (m *Hub) Join(id string, from *room.Resume) (*room.Room, *room.Client, erro
 		return nil, nil, ErrCompetitionEnded
 	}
 
-	m.set.Prepare(m.ctx, id) // outside the lock: it may fetch the competition lists
+	if !m.local(id) {
+		m.set.Prepare(m.ctx, id) // outside the lock: it may fetch the competition lists
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -115,14 +134,25 @@ func (m *Hub) openLocked(id string) (*room.Room, error) {
 	if len(m.rooms) >= m.cfg.MaxCompetitions {
 		return nil, ErrTooManyRooms
 	}
-	upstream, err := m.set.FeedURL(id)
-	if err != nil {
-		return nil, err
+	local := m.local(id)
+	upstream, pace := localURL, m.cfg.DataSourceIntervals
+	if local {
+		// reading costs the data source nothing, so a new race shows up at once however quiet the marathon was
+		pace.NotStarted, pace.Distance, pace.Quiet = pace.MassStart, pace.MassStart, pace.MassStart
+	} else {
+		var err error
+		if upstream, err = m.set.FeedURL(id); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	r := room.New(id, upstream, m.cfg.DataSourceIntervals, cancel)
+	r := room.New(id, upstream, pace, cancel)
 	m.rooms[id] = r
 	f := &fetch.Fetcher{URL: upstream, Sink: r, UA: m.ua, Client: m.client, Interval: r.Interval, Log: r.Log}
+	if local {
+		source := m.Local
+		f.Read = func() []byte { return source.Document(id) }
+	}
 	if !m.set.Extra(id) { // the competitions of an extra upstream are generated, so there is nothing to keep
 		if rec := m.Recorder.Open(id); rec != nil {
 			m.notePeriod(id, rec)

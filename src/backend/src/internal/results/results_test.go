@@ -199,3 +199,16 @@ func TestProcessDropsRacesSupersededByAChangedDraw(t *testing.T) {
 		t.Errorf("kept %q, want dns", got)
 	}
 }
+
+func TestADistanceCanSayItIsAMassStart(t *testing.T) {
+	var raw RawData
+	body := `{"distances":[{"id":"d","name":"Final","massStart":true,"totalLaps":16,"races":[
+		{"id":"r1","heat":1,"competitor":{"name":"A","startNumber":"1"},"laps":[{"time":"00:00:31.000","lapTime":"00:00:31.000"}]}]}]}`
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	d := Process(&raw).Distances[0]
+	if !d.Meta.IsMassStart || d.Meta.TotalLaps == nil || *d.Meta.TotalLaps != 16 || d.Competitors[0].LapsCount != 1 {
+		t.Errorf("distance = %+v", d)
+	}
+}

@@ -41,6 +41,10 @@ type rawDistance struct {
 	EventNumber float64   `json:"eventNumber"`
 	IsLive      bool      `json:"isLive"`
 	Races       []rawRace `json:"races"`
+	// MassStart and TotalLaps are not part of the live results API. A source that knows them (see package marathon) sets
+	// them: its distance is then a mass start whatever its races look like, without a warm-up lap among the laps.
+	MassStart bool `json:"massStart"`
+	TotalLaps int  `json:"totalLaps"`
 }
 
 type rawRace struct {
@@ -253,11 +257,14 @@ func Process(raw *RawData) *Processed {
 		for _, r := range races {
 			heats[r.Heat] = struct{}{}
 		}
-		isMassStart := len(races) > 2 && len(heats) == 1
+		isMassStart := dist.MassStart || len(races) > 2 && len(heats) == 1
 
 		var totalLaps, distanceMeters *int
 		if isMassStart {
 			totalLaps = extractInt(lapsRe, dist.Name)
+			if n := dist.TotalLaps; n > 0 {
+				totalLaps = &n
+			}
 		} else {
 			distanceMeters = extractInt(metersRe, dist.Name)
 			races = dropSupersededRaces(races)
@@ -273,7 +280,7 @@ func Process(raw *RawData) *Processed {
 			if HidesTimes(race.InvalidReason, race.Remark) {
 				laps = nil // the laps are never sent, so the viewer cannot show them
 			}
-			if isMassStart && len(laps) > 0 {
+			if isMassStart && !dist.MassStart && len(laps) > 0 {
 				laps = laps[1:] // omit warmup
 			}
 

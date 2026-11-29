@@ -24,6 +24,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/vuurcode/live-results-experiment/backend/internal/marathon"
 )
 
 var (
@@ -46,6 +48,11 @@ const (
 	// the connections made and the most that were connected at once, one number per line. Like the meta file it is
 	// no snapshot.
 	clientsName = "clients.txt"
+	// logName is the file next to the snapshots with the messages of a marathon the backend receives itself (see package
+	// marathon), one per line: when it came in, the connection it came over and the message. It is no snapshot, and it is
+	// kept also when no snapshot was made, which is when it is needed most.
+	logName     = "marathon.log"
+	maxLogBytes = 64 << 20 // per day
 	archiveExt  = ".tar.gz"
 	// snapshotTime names a snapshot: fixed width, so that sorting the names sorts the snapshots in time.
 	snapshotTime = "20060102T150405.000Z"
@@ -133,10 +140,54 @@ func (r *Recording) begin(day string) {
 		r.readClients()
 	}
 	if _, err := os.Stat(r.store.archive(r.name)); err == nil {
-		r.skip = true
-		return
+		// A packed day is complete, except for a marathon: it keeps its id when its forwarder comes back, however
+		// long it was away.
+		if !strings.HasPrefix(r.id, marathon.IDPrefix) {
+			r.skip = true
+			return
+		}
+		if err := r.store.unpack(r.name); err != nil {
+			slog.Error("Recording failed, the day cannot be unpacked", "recording", r.name, "err", err)
+			r.skip = true
+			return
+		}
 	}
 	r.last = r.latestOnDisk()
+}
+
+// unpack turns <name>.tar.gz back into the folder it was packed from. The archive is removed last, so that nothing is
+// lost when this is interrupted: it is then done again.
+func (s *Store) unpack(name string) error {
+	f, err := os.Open(s.archive(name))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.dir, name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return os.Remove(s.archive(name))
+		}
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(filepath.Join(dir, filepath.Base(h.Name)), b); err != nil {
+			return err
+		}
+	}
 }
 
 // SetPeriod records when the competition is held (RFC 3339 start and end, the end may be empty). It is stored in the
@@ -198,6 +249,73 @@ func (r *Recording) Add(body []byte) {
 	r.last = append(r.last[:0], body...)
 	r.writeMetaLocked()
 	r.writeClientsLocked()
+}
+
+// AddMessages appends messages of a marathon to the log of the day, as they came over the connection called session. What no
+// longer fits in the log is left out.
+func (r *Recording) AddMessages(session string, messages []string) {
+	if r == nil || len(messages) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed.Load() {
+		return
+	}
+	now := r.store.now().UTC()
+	if day := now.Format(time.DateOnly); !r.started || day != r.day {
+		r.started = false
+		r.begin(day)
+	}
+	if r.skip {
+		return
+	}
+	var lines bytes.Buffer
+	for _, m := range messages {
+		fmt.Fprintf(&lines, "%s\t%s\t%s\n", now.Format("2006-01-02T15:04:05.000Z"), session, m)
+	}
+	if err := appendLog(r.dir, lines.Bytes()); err != nil {
+		slog.Error("Recording failed", "competition", r.id, "err", err)
+		return
+	}
+	r.writeMetaLocked()
+}
+
+func appendLog(dir string, lines []byte) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, logName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the recording's own folder
+	if err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.Size()+int64(len(lines)) <= maxLogBytes {
+		_, err = f.Write(lines)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// anonymizeLog removes who the competitors are from the log of a marathon.
+func anonymizeLog(log []byte) []byte {
+	var out bytes.Buffer
+	for line := range strings.Lines(string(log)) {
+		parts := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		fmt.Fprintf(&out, "%s\t%s\t%s\n", parts[0], parts[1], marathon.Anonymize(parts[2]))
+	}
+	return out.Bytes()
+}
+
+// hasLog reports whether the folder of a recording has the log of a marathon.
+func hasLog(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, logName))
+	return err == nil
 }
 
 // Connected counts a client that connected, with the number connected now. The counts go to the clients file of the
@@ -317,11 +435,11 @@ func (s *Store) Finish(id string) {
 }
 
 // pack turns the folder of snapshots of a recording into <name>.tar.gz and removes the folder. A folder without
-// snapshots leaves nothing behind.
+// snapshots and without the log of a marathon leaves nothing behind.
 func (s *Store) pack(name string) error {
 	dir := filepath.Join(s.dir, name)
 	names := snapshotNames(dir)
-	if len(names) == 0 {
+	if len(names) == 0 && !hasLog(dir) {
 		return os.RemoveAll(dir)
 	}
 	tmp := s.archive(name) + ".tmp"
@@ -368,7 +486,9 @@ func anonymizeArchive(w io.Writer, packed io.Reader) error {
 		if err != nil {
 			return err
 		}
-		if strings.HasSuffix(h.Name, snapshotExt) {
+		if strings.HasSuffix(h.Name, "/"+logName) {
+			b = anonymizeLog(b)
+		} else if strings.HasSuffix(h.Name, snapshotExt) {
 			if b, err = anonymize(b); err != nil {
 				return fmt.Errorf("anonymise %s: %w", h.Name, err)
 			}
@@ -387,8 +507,9 @@ func anonymizeArchive(w io.Writer, packed io.Reader) error {
 	return out.Close()
 }
 
-// addExtra adds a file that is no snapshot (the meta or clients file) to the archive, when the folder has it.
-func addExtra(tw *tar.Writer, dirName, dir, file string) error {
+// addExtra adds a file that is no snapshot (the meta or clients file, or the log of a marathon) to the archive, when the
+// folder has it.
+func addExtra(tw *tar.Writer, dirName, dir, file string, anon bool) error {
 	path := filepath.Join(dir, file)
 	b, err := os.ReadFile(path) //nolint:gosec // the recording's own folder
 	if errors.Is(err, fs.ErrNotExist) {
@@ -396,6 +517,9 @@ func addExtra(tw *tar.Writer, dirName, dir, file string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if anon && file == logName {
+		b = anonymizeLog(b)
 	}
 	var mod time.Time
 	if fi, err := os.Stat(path); err == nil {
@@ -434,8 +558,8 @@ func writeArchive(w io.Writer, dirName, dir string, names []string, anon bool) e
 			return err
 		}
 	}
-	for _, file := range []string{metaName, clientsName} {
-		if err := addExtra(tw, dirName, dir, file); err != nil {
+	for _, file := range []string{metaName, clientsName, logName} {
+		if err := addExtra(tw, dirName, dir, file, anon); err != nil {
 			return err
 		}
 	}
@@ -475,6 +599,12 @@ func (s *Store) List() ([]Info, error) {
 					if sfi.ModTime().After(info.Modified) {
 						info.Modified = sfi.ModTime()
 					}
+				}
+			}
+			if fi, err := os.Stat(filepath.Join(s.dir, e.Name(), logName)); err == nil {
+				info.Bytes += fi.Size()
+				if fi.ModTime().After(info.Modified) {
+					info.Modified = fi.ModTime()
 				}
 			}
 			out = append(out, info)
@@ -570,7 +700,7 @@ func (s *Store) Write(w io.Writer, name string) error {
 	}
 	dir := filepath.Join(s.dir, name)
 	names := snapshotNames(dir)
-	if len(names) == 0 {
+	if len(names) == 0 && !hasLog(dir) {
 		return ErrNotFound
 	}
 	var buf bytes.Buffer

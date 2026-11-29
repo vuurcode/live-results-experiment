@@ -5,6 +5,9 @@
 // each interval (one fetch loop per competition, however many clients follow
 // it), processes it (sorting, ranking, heat grouping), then pushes
 // per-competitor and per-distance update messages to that competition's clients.
+// With a key configured the backend also receives the timing streams of marathons on /api/marathon-live-results (see package marathon). Such a
+// competition is processed and sent like any other; its raw data is read from that package instead of fetched.
+//
 // Every live message carries a per-room sequence number "seq". A client that reconnects passes the "epoch" of the
 // status message and the last "seq" it saw (epoch and lastSeq query parameters) and then receives only what it missed.
 //
@@ -31,6 +34,7 @@ import (
 	"github.com/vuurcode/live-results-experiment/backend/internal/catalog"
 	"github.com/vuurcode/live-results-experiment/backend/internal/config"
 	"github.com/vuurcode/live-results-experiment/backend/internal/hub"
+	"github.com/vuurcode/live-results-experiment/backend/internal/marathon"
 	"github.com/vuurcode/live-results-experiment/backend/internal/ratelimit"
 	"github.com/vuurcode/live-results-experiment/backend/internal/recorder"
 	"github.com/vuurcode/live-results-experiment/backend/internal/server"
@@ -51,6 +55,7 @@ func main() {
 	h := hub.New(ctx, cfg, set, ua)
 
 	recordings := startRecordings(ctx, cfg, h)
+	registry, marathonAPI := startMarathon(cfg, h)
 
 	limiter := ratelimit.New(cfg.ConnectsPerMinute, cfg.ConnectBurst, cfg.MaxClientsPerIP)
 
@@ -59,6 +64,9 @@ func main() {
 		slog.Error("Competition list disabled", "err", err)
 	} else {
 		today = cat.ServeToday
+		if registry != nil {
+			cat.Pushed = registry.Competitions
+		}
 		demo = cat.ServeDemo
 		if recordings != nil {
 			recordings.Inject = cat.Inject
@@ -73,7 +81,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           server.New(h, server.Options{PingInterval: cfg.PingInterval, Limiter: limiter, ClientIPHeader: cfg.ClientIPHeader, CORSAllowedOrigins: cfg.CORSAllowedOrigins, WebSocketOrigins: cfg.WebSocketOrigins, Recordings: recordings, Demo: demo}).Handler(ua, today),
+		Handler:           server.New(h, server.Options{PingInterval: cfg.PingInterval, Limiter: limiter, ClientIPHeader: cfg.ClientIPHeader, CORSAllowedOrigins: cfg.CORSAllowedOrigins, WebSocketOrigins: cfg.WebSocketOrigins, Recordings: recordings, Marathon: marathonAPI, Demo: demo}).Handler(ua, today),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -95,6 +103,26 @@ func main() {
 		os.Exit(1)
 	}
 	<-shutdownDone
+}
+
+// startMarathon switches the receiving of marathons on when a key is configured; both results are nil without one.
+// Call it after startRecordings, as the messages are logged with the recordings.
+func startMarathon(cfg config.Config, h *hub.Hub) (*marathon.Registry, *server.MarathonAPI) {
+	if cfg.MarathonAPIKey == "" {
+		slog.Warn("Marathons off: BACKEND_MARATHON_LIVE_RESULTS_API_KEY is not set")
+		return nil, nil
+	}
+	registry := marathon.New()
+	h.Local = registry
+	api := &server.MarathonAPI{
+		Registry: registry, Key: cfg.MarathonAPIKey, ClientIPHeader: cfg.ClientIPHeader,
+		Limiter: ratelimit.New(config.RecordingsRequestsPerMinute, config.RecordingsBurst, config.RecordingsBurst),
+	}
+	if store := h.Recorder; store != nil {
+		registry.Restore = store.Latest
+		api.Log = func(id, session string, messages []string) { store.Open(id).AddMessages(session, messages) }
+	}
+	return registry, api
 }
 
 // startRecordings switches recording on for the hub when a folder is configured and returns the key protected API,

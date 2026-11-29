@@ -21,6 +21,8 @@ An outside service we don't own. It has two parts: the live results of a competi
 - **Limits** on viewers, connections per address and total audience protect a small host.
 - **Today's competitions:** a list of what is on today, so the page can offer a choice.
 
+A competition can also be [pushed to the server](marathon-live-results.md) by a small forwarder program; from there it is handled like the polled ones.
+
 ## Client
 
 - Opens one WebSocket to the server for the chosen competition (`?competitionId=` in the page address) and turns the messages into the dashboard.

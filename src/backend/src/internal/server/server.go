@@ -35,6 +35,8 @@ type Options struct {
 	WebSocketOrigins []string
 	// Recordings serves the stored recordings under /api/recordings; nil leaves the routes out.
 	Recordings *RecordingsAPI
+	// Marathon receives the timing streams of marathons under /api/marathon-live-results; nil leaves the route out.
+	Marathon *MarathonAPI
 	// Demo starts the demo match and answers with its id; nil leaves the route out.
 	Demo http.HandlerFunc
 }
@@ -65,7 +67,17 @@ func (s *Server) Handler(ua *useragent.Mirror, today http.HandlerFunc) http.Hand
 		mux.HandleFunc("POST /api/demo", s.opts.Demo)
 	}
 	s.opts.Recordings.register(mux)
-	return ua.Middleware(securityHeaders(cors(s.opts.CORSAllowedOrigins, mux)))
+	s.opts.Marathon.register(mux)
+	routes := securityHeaders(cors(s.opts.CORSAllowedOrigins, mux))
+	mirrored := ua.Middleware(routes)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// A forwarder is a program, not a visitor: its User-Agent is not one to send to the data source.
+		if req.URL.Path == marathonPath {
+			routes.ServeHTTP(w, req)
+			return
+		}
+		mirrored.ServeHTTP(w, req)
+	})
 }
 
 // Healthcheck answers an empty 200, for the hosting platform's health check.

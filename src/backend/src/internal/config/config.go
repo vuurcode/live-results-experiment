@@ -36,6 +36,7 @@ type Config struct {
 	RecordingsDir       string        // where the replies of the followed competitions are recorded; empty = nothing is recorded
 	RecordingsRetention time.Duration // how long a recording is kept after its last snapshot
 	RecordingsAPIKey    string        // bearer token for the recordings API; empty = the API is off
+	MarathonAPIKey      string        // bearer token a marathon live results forwarder sends; empty = no marathon is received
 	MaxCompetitions     int           // distinct competitions followed at once
 	MaxClientsPerRoom   int           // clients following one competition at once
 	MaxClients          int           // clients following all competitions together
@@ -92,6 +93,7 @@ func Load() Config {
 		ListenAddr:          getenv("BACKEND_LISTEN_ADDR", ":5000"),
 		RecordingsDir:       os.Getenv("BACKEND_RECORDINGS_DIR"),
 		RecordingsAPIKey:    os.Getenv("BACKEND_RECORDINGS_API_KEY"),
+		MarathonAPIKey:      os.Getenv("BACKEND_MARATHON_LIVE_RESULTS_API_KEY"),
 		RecordingsRetention: time.Duration(number("BACKEND_RECORDINGS_RETENTION_DAYS", positive) * float64(24*time.Hour)),
 
 		MaxCompetitions:    int(number("BACKEND_MAX_COMPETITIONS", positive)),

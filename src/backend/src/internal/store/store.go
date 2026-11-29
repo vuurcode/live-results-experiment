@@ -126,8 +126,10 @@ func (s *Store) Update(curr *results.Processed) Result {
 				raceOrder = append(raceOrder, c.ID) // unchanged — still tracked for replay
 				continue
 			}
-			// Suppress no-time updates after the initial appearance (start list is always sent).
-			if seen && c.TotalTime == "" && ptrEq(c.InvalidReason, prev.comp.InvalidReason) && ptrEq(c.Remark, prev.comp.Remark) {
+			// Suppress no-time updates after the initial appearance (start list is always sent), except for what changes
+			// about a competitor who has no time yet: who they are, or the laps they have skated.
+			if seen && c.TotalTime == "" && ptrEq(c.InvalidReason, prev.comp.InvalidReason) && ptrEq(c.Remark, prev.comp.Remark) &&
+				(prev.comp.TotalTime != "" || sameEntry(prev.comp, c)) {
 				raceOrder = append(raceOrder, c.ID)
 				continue
 			}
@@ -148,6 +150,10 @@ func (s *Store) Update(curr *results.Processed) Result {
 	res.Pending = len(s.cleared) > 0
 	res.Messages = append(res.Messages, compMessages...)
 	return res
+}
+
+func sameEntry(a, b results.Competitor) bool {
+	return a.Name == b.Name && a.StartNumber == b.StartNumber && a.LapsCount == b.LapsCount
 }
 
 // regression says what in curr goes back on the cache, or is empty when nothing does.
