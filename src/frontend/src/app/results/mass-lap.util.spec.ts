@@ -19,6 +19,23 @@ describe('racesAtLap', () => {
     expect(a.lap_times).toHaveLength(3);
   });
 
+  it('works back from the race clock when an earlier lap time is unknown', () => {
+    // joined after lap 1: b leads now, a led after lap 2
+    const a = race('a', ['', '30.000', '33.000'], { total_time: '1:33.000' });
+    const b = race('b', ['', '31.000', '30.000'], { total_time: '1:32.000' });
+    const after2 = racesAtLap([b, a], 2, 4);
+    expect(after2.map((r) => [r.id, r.total_time])).toEqual([['a', '1:00.000'], ['b', '1:02.000']]);
+    // a racer who has not skated that lap keeps the clock of their latest one
+    expect(racesAtLap([race('c', ['', '31.000'], { total_time: '1:01.000' })], 3, 4)[0].total_time).toBe('1:01.000');
+  });
+
+  it('has no total when unknown lap times are on both sides, and sorts that racer behind', () => {
+    const gaps = race('a', ['', '31.000', ''], { total_time: '1:31.000' });
+    const whole = race('b', ['32.000', '32.000', '30.000'], { total_time: '1:34.000' });
+    const after2 = racesAtLap([gaps, whole], 2, 4);
+    expect(after2.map((r) => [r.id, r.total_time])).toEqual([['b', '1:04.000'], ['a', '']]);
+  });
+
   it('keeps the finish after the last lap and puts a racer who has skated less behind', () => {
     const a = race('a', ['30.000', '30.000'], { total_time: '1:00.000', finished_rank: 1 });
     const b = race('b', ['31.000'], { total_time: '31.000' });

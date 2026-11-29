@@ -55,13 +55,20 @@
           <span class="lap-time-badge {{ lapBadgeColor(race.lap_times, i) }}"
             [class.lap-badge-latest]="first"
             [attr.data-lap]="first ? race.laps_count : null">
-            {{ splitLapTime(lt)[0] }}<small class="lap-time-decimal">{{ (splitLapTime(lt)[1] || '').replace('.', '') }}</small>
+            @if (lt) {
+              {{ splitLapTime(lt)[0] }}<small class="lap-time-decimal">{{ (splitLapTime(lt)[1] || '').replace('.', '') }}</small>
+            } @else {
+              <span aria-hidden="true">–</span><span class="visually-hidden">{{ 'lapNoTime' | translate }}</span>
+            }
           </span>
         </span>
       }
     </div>
     <div class="mass-card-foot">
-      <span class="mass-rank-badge">{{ ordinalSuffix(raceIdx + 1)[0] }}<sup class="rank-sup">{{ ordinalSuffix(raceIdx + 1)[1] }}</sup></span>
+      <!-- a racer whose time at these laps is unknown cannot be ranked -->
+      @if (race.total_time || !race.laps_count) {
+        <span class="mass-rank-badge">{{ ordinalSuffix(raceIdx + 1)[0] }}<sup class="rank-sup">{{ ordinalSuffix(raceIdx + 1)[1] }}</sup></span>
+      }
       @if (distance.totalLaps && race.finished_rank == null) {
         @let remaining = distance.totalLaps - race.laps_count - 1;
         <span class="laps-counter-text" [innerHTML]="ts.html(remaining === 1 ? 'moreLapAfterRound' : 'moreLapsAfterRound', { n: lapsToGoBadge(remaining) })"></span>

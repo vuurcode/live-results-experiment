@@ -1,4 +1,4 @@
-import { parseSeconds } from './time.util';
+import { parseSeconds, sumLapTimes } from './time.util';
 
 /** The seconds the width of the timeline stands for. */
 export const TIMELINE_SECONDS = 15;
@@ -15,7 +15,7 @@ export interface TimelineRacer {
  * The seconds each unfinished racer is behind the first one: the difference between the times at which they passed the
  * same lap. The total time is the clock at the latest passing, which counts laps that are not in the lap times (the
  * warm-up lap of a mass start), so the leader's clock at an earlier lap is their total minus the lap times after it.
- * When the leader's laps are unknown the gap is the missing laps at `lapSeconds` each. The first racer is the leader
+ * When one of those lap times is unknown the gap is the missing laps at `lapSeconds` each. The first racer is the leader
  * (the races are sorted by position).
  */
 export function timelineGaps<T extends TimelineRacer>(races: T[], lapSeconds: number): { race: T; gap: number }[] {
@@ -23,15 +23,16 @@ export function timelineGaps<T extends TimelineRacer>(races: T[], lapSeconds: nu
   const leader = running[0];
   if (!leader) return [];
   const leaderTotal = parseSeconds(leader.total_time);
-  const leaderLaps = (leader.lap_times ?? []).map(parseSeconds);
+  const leaderLaps = leader.lap_times ?? [];
   return running.map((race) => {
     if (race === leader) return { race, gap: 0 };
     const n = race.laps_count;
+    const since = sumLapTimes(leaderLaps.slice(n));
     let gap: number;
     if (n === leader.laps_count) {
       gap = parseSeconds(race.total_time) - leaderTotal;
-    } else if (n < leaderLaps.length) {
-      gap = parseSeconds(race.total_time) - (leaderTotal - leaderLaps.slice(n).reduce((a, b) => a + b, 0));
+    } else if (n < leaderLaps.length && since !== null) {
+      gap = parseSeconds(race.total_time) - (leaderTotal - since);
     } else {
       gap = (leader.laps_count - n) * lapSeconds;
     }

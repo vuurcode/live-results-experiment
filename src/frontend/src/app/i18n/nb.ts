@@ -117,6 +117,7 @@ export const nb: Translations = {
   badgeLeader: 'Leder',
   badgeFinalLap: 'Siste runde',
   lapUnit: 'runde',
+  lapNoTime: 'ingen tid',
   lapsUnit: 'runder',
   headOfRace: 'Teten av løpet',
   tailOfRace: 'Halen av løpet',

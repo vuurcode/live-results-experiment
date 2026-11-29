@@ -8,6 +8,11 @@ export function parseSeconds(t: string): number {
   return Number(parts[0]);
 }
 
+/** The sum of lap times in seconds; null when one of them is unknown (empty). */
+export function sumLapTimes(lapTimes: readonly string[]): number | null {
+  return lapTimes.includes('') ? null : lapTimes.reduce((sum, time) => sum + parseSeconds(time), 0);
+}
+
 /** Absolute time difference in seconds between two formatted time strings. */
 export function timeDiffSeconds(a: string, b: string): number {
   if (!a || !b) return 9999;

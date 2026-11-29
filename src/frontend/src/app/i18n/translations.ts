@@ -119,6 +119,7 @@ export interface Translations {
   badgeFinalLap: string;
   // Distance header
   lapUnit: string;
+  lapNoTime: string;
   lapsUnit: string;
   // Groups / heats
   headOfRace: string;

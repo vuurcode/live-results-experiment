@@ -117,6 +117,7 @@ export const de: Translations = {
   badgeLeader: 'Führender',
   badgeFinalLap: 'Letzte Runde',
   lapUnit: 'Runde',
+  lapNoTime: 'keine Zeit',
   lapsUnit: 'Runden',
   headOfRace: 'Spitze des Rennens',
   tailOfRace: 'Ende des Rennens',

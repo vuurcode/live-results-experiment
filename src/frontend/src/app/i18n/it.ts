@@ -117,6 +117,7 @@ export const it: Translations = {
   badgeLeader: 'Leader',
   badgeFinalLap: 'Ultimo giro',
   lapUnit: 'giro',
+  lapNoTime: 'nessun tempo',
   lapsUnit: 'giri',
   headOfRace: 'Testa della gara',
   tailOfRace: 'Coda della gara',

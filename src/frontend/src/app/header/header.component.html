@@ -27,7 +27,7 @@
           @if (section.list.length) {
             <optgroup [label]="section.key | translate">
               @for (m of section.list; track m.id) {
-                <option [value]="m.id" [selected]="m.id === dataService.competitionId">{{ m.live ? '🔴' : '⚪' }} {{ m.start | date: 'HH:mm' }}@if (m.end) { - {{ m.end | date: 'HH:mm' }}} {{ m.venue.city }} · {{ m.name }}</option>
+                <option [value]="m.id" [selected]="m.id === dataService.competitionId">{{ m.live ? '🔴' : '⚪' }} {{ m.start | date: 'HH:mm' }}@if (m.end) { - {{ m.end | date: 'HH:mm' }}} {{ m.venue.city }} · {{ m.name }}{{ sourceSuffix(m) }}</option>
               }
             </optgroup>
           }

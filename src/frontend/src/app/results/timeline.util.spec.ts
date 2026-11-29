@@ -17,6 +17,13 @@ describe('timelineGaps', () => {
     expect(timelineGaps([leader, racer('c', 0, '0:31.500')], 40)[1].gap).toBe(1.5);
   });
 
+  it('does not count an unknown lap of the leader as no time', () => {
+    const leader = racer('a', 5, '2:31.000', ['30.000', '30.000', '', '', '31.000']);
+    expect(timelineGaps([leader, racer('b', 2, '1:00.500')], 30)[1].gap).toBe(90);
+    // the laps after the one compared are all known
+    expect(timelineGaps([leader, racer('c', 4, '2:01.500')], 30)[1].gap).toBe(1.5);
+  });
+
   it('counts the missing laps at the reference lap time when the leader laps are unknown', () => {
     expect(timelineGaps([racer('a', 3, '1:30.000'), racer('b', 1, '0:35.000')], 30)[1].gap).toBe(60);
   });

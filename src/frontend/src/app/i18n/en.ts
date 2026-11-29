@@ -117,6 +117,7 @@ export const en: Translations = {
   badgeLeader: 'Leader',
   badgeFinalLap: 'Final lap',
   lapUnit: 'lap',
+  lapNoTime: 'no time',
   lapsUnit: 'laps',
   headOfRace: 'Head of the race',
   tailOfRace: 'Tail of the race',

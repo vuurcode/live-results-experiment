@@ -117,6 +117,7 @@ export const nl: Translations = {
   badgeLeader: 'Leider',
   badgeFinalLap: 'Laatste ronde',
   lapUnit: 'ronde',
+  lapNoTime: 'geen tijd',
   lapsUnit: 'ronden',
   headOfRace: 'Kop van de race',
   tailOfRace: 'Staart van de race',

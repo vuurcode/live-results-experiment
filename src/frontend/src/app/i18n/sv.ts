@@ -117,6 +117,7 @@ export const sv: Translations = {
   badgeLeader: 'Ledare',
   badgeFinalLap: 'Sista varvet',
   lapUnit: 'varv',
+  lapNoTime: 'ingen tid',
   lapsUnit: 'varv',
   headOfRace: 'Täten av loppet',
   tailOfRace: 'Eftertruppen',

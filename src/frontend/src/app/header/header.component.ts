@@ -55,7 +55,12 @@ export class HeaderComponent {
   /** Length of the shown option text; on narrow screens a longer one gets a smaller font. */
   protected selectedLabelLength(competitions: TodayCompetition[]): number {
     const m = competitions.find(x => x.id === this.dataService.competitionId);
-    return m ? `⚪ 00:00 - 00:00 ${m.venue.city} · ${m.name}`.length : 20;
+    return m ? `⚪ 00:00 - 00:00 ${m.venue.city} · ${m.name}${this.sourceSuffix(m)}`.length : 20;
+  }
+
+  /** What follows the name of a competition whose results come from another source than the usual one. */
+  protected sourceSuffix(competition: TodayCompetition): string {
+    return competition.source === 'marathon' ? ' · Marathon' : '';
   }
 
   /** Open another competition; the page reads its competitionId on load. */

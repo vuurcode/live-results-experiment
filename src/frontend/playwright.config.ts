@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
-import { BACKEND_PORT, DTS_ADMIN_WEB_PORT, DTS_PORT, DTS_WEB_PORT, MOCK_PORT, MOCK_URL, WEB_PORT } from './e2e/env';
+import { BACKEND_PORT, DTS_ADMIN_WEB_PORT, DTS_PORT, DTS_WEB_PORT, MOCK_PORT, MOCK_URL, MARATHON_KEY, WEB_PORT } from './e2e/env';
 
 const ci = !!process.env['CI'];
 const srcRoot = path.resolve(__dirname, '..');
@@ -59,6 +59,7 @@ export default defineConfig({
         BACKEND_MAX_CLIENTS_PER_IP: '1000', // every test page connects from this one address
         BACKEND_CONNECTS_PER_MINUTE: '100000',
         BACKEND_CONNECT_BURST: '1000',
+        BACKEND_MARATHON_LIVE_RESULTS_API_KEY: MARATHON_KEY,
       },
     },
     {

@@ -48,6 +48,7 @@ export class MassStartRaceRowComponent {
    *   > threshold% slower  → 'lap-badge-slow'   (orange)
    *   > threshold% faster  → 'lap-badge-fast'   (purple)
    *   within threshold     → 'lap-badge-normal' (green)
+   * A lap without a time: 'lap-badge-unknown' (grey).
    */
   protected lapBadgeColor(lapTimes: string[], i: number): string {
     return lapBadgeColor(lapTimes, i, this.lapVarianceThreshold);

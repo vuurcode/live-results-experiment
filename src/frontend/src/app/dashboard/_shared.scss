@@ -132,6 +132,7 @@
   &.lap-badge-normal { background: $tint-normal-bg; color: $tint-normal-fg; }
   &.lap-badge-slow   { background: $tint-slow-bg; color: $tint-slow-fg; }
   &.lap-badge-fast   { background: $tint-fast-bg; color: $tint-fast-fg; }
+  &.lap-badge-unknown { background: var(--lr-neutral-bg); color: var(--lr-neutral-fg); }
 
   &.lap-badge-latest {
     opacity: 1;

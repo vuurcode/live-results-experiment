@@ -145,5 +145,7 @@ export interface TodayCompetition {
   allowToSendLive: boolean;
   /** Whether the data source says the competition is live right now. */
   live: boolean;
+  /** Set when the competition is pushed to the backend by a forwarder. */
+  source?: 'marathon';
   venue: { code: string; name: string; city: string };
 }
