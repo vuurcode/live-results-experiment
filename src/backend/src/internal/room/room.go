@@ -66,7 +66,7 @@ type Room struct {
 // cancel stops the polling loop.
 func New(id, url string, pace config.Intervals, cancel func()) *Room {
 	log := slog.With("competition", id)
-	return &Room{
+	r := &Room{
 		epoch: strconv.FormatInt(time.Now().UnixNano(), 36),
 		ID:    id, url: url, pace: pace, every: pace.NotStarted, Cancel: cancel,
 		now: time.Now, changed: time.Now(),
@@ -74,7 +74,15 @@ func New(id, url string, pace config.Intervals, cancel func()) *Room {
 		st:      store.New(log),
 		clients: map[*Client]struct{}{},
 	}
+	r.st.Now = func() time.Time { return r.now() }
+	return r
 }
+
+// SetHoldFor sets the least time replies that go back are held, see store.Store.HoldFor. Call it before the first reply.
+func (r *Room) SetHoldFor(d time.Duration) { r.st.HoldFor = d }
+
+// TrustReplies makes the room act on every reply as it comes, see store.Store.Trusted. Call it before the first one.
+func (r *Room) TrustReplies() { r.st.Trusted = true }
 
 // feedStatus tells clients why there may be no data: the data source says the competition is not live,
 // or cannot be reached. The message is the data source's own text (not localised).

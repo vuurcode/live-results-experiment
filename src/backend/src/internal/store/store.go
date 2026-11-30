@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/results"
 	"github.com/vuurcode/live-results-experiment/backend/internal/wire"
@@ -32,12 +33,20 @@ type Store struct {
 	distOrder []string
 	raceOrder []string
 	held      int            // how many replies in a row went back on what was sent, and were held
+	heldSince time.Time      // when the first of those replies came
 	cleared   map[string]int // per race, how many replies in a row lacked the invalid reason that was sent, and were held
 	log       *slog.Logger   // carries the competition the store belongs to
+	// Trusted says that no reply is ever stale, as those the backend builds itself, so one that goes back on what was
+	// sent resets the cache at once.
+	Trusted bool
+	// HoldFor is the least time replies that go back are held, see HoldReplies; zero leaves it to their number.
+	HoldFor time.Duration
+	// Now is the clock that times how long replies are held.
+	Now func() time.Time
 }
 
 func New(log *slog.Logger) *Store {
-	s := &Store{log: log}
+	s := &Store{log: log, Now: time.Now}
 	s.clear()
 	return s
 }
@@ -51,10 +60,11 @@ func (s *Store) clear() {
 	s.cleared = map[string]int{}
 }
 
-// HoldReplies is how many replies in a row have to go back on what was sent before the cache is reset (about four
-// seconds at the pace of a live distance). The data source now and then answers with an older version of the results,
-// for up to a few seconds, and acting on one of those would make every client step back and forward again. The same
-// number of replies in a row has to leave out an invalid reason (DNS, DQ, ...) that was sent before it is taken back.
+// HoldReplies is how many replies in a row have to go back on what was sent before the cache is reset, and the first of
+// them has to be at least Store.HoldFor ago. The data source now and then answers with an older version of the results,
+// for up to about ten seconds, and acting on one of those would make every client step back and forward again. The time
+// decides at the pace of a live distance, the number at the slower paces. HoldReplies replies in a row also have to
+// leave out an invalid reason (DNS, DQ, ...) that was sent before it is taken back.
 const HoldReplies = 8
 
 // Result is what an update changed.
@@ -74,13 +84,17 @@ type Result struct {
 //
 // A reply goes back on the cache when a competitor's lap count is lower than the cached value (laps never go
 // backwards in a normal race) or when a race that was sent is no longer in its distance, as when the draw changed: a
-// client cannot undo those by any other message than a reset. Such a reply is held until HoldReplies of them follow
-// each other, so that a stale one in between changes nothing.
+// client cannot undo those by any other message than a reset. Such a reply is held until it is to be believed, see
+// HoldReplies, so that stale ones in between change nothing.
 func (s *Store) Update(curr *results.Processed) Result {
 	var res Result
 
 	if why := s.regression(curr); why != "" {
-		if s.held++; s.held < HoldReplies {
+		now := s.Now()
+		if s.held == 0 {
+			s.heldSince = now
+		}
+		if s.held++; !s.Trusted && (s.held < HoldReplies || now.Sub(s.heldSince) < s.HoldFor) {
 			res.Held = true
 			return res
 		}

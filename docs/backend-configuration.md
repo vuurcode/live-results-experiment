@@ -1,6 +1,6 @@
 # Backend configuration
 
-The limits and timings (`BACKEND_LIVE_RESULTS_INTERVAL_*`, `BACKEND_CATALOG_TTL_SECONDS`, `BACKEND_MAX_COMPETITIONS`, `BACKEND_MAX_CLIENTS`, `BACKEND_MAX_CLIENTS_30_DAYS`, `BACKEND_MAX_CLIENTS_PER_ROOM`, `BACKEND_MAX_CLIENTS_PER_IP`, `BACKEND_CONNECTS_PER_MINUTE`, `BACKEND_CONNECT_BURST`, `BACKEND_IDLE_GRACE_SECONDS`, `BACKEND_DATA_RETENTION_HOURS`) are defined in `src/backend/src/internal/config/limits.conf` and baked into the image when it is built; the defaults below are the values in that file. Setting the variable at run time overrides the baked value.
+The limits and timings (`BACKEND_LIVE_RESULTS_INTERVAL_*`, `BACKEND_LIVE_RESULTS_HOLD_SECONDS`, `BACKEND_CATALOG_TTL_SECONDS`, `BACKEND_MAX_COMPETITIONS`, `BACKEND_MAX_CLIENTS`, `BACKEND_MAX_CLIENTS_30_DAYS`, `BACKEND_MAX_CLIENTS_PER_ROOM`, `BACKEND_MAX_CLIENTS_PER_IP`, `BACKEND_CONNECTS_PER_MINUTE`, `BACKEND_CONNECT_BURST`, `BACKEND_IDLE_GRACE_SECONDS`, `BACKEND_DATA_RETENTION_HOURS`) are defined in `src/backend/src/internal/config/limits.conf` and baked into the image when it is built; the defaults below are the values in that file. Setting the variable at run time overrides the baked value.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ The limits and timings (`BACKEND_LIVE_RESULTS_INTERVAL_*`, `BACKEND_CATALOG_TTL_
 | `BACKEND_LIVE_RESULTS_INTERVAL_DISTANCE` | `0.5` | The same while any other distance is live. Every wait is spread by ±40%, so 0.5 means 0.3 to 0.7 seconds |
 | `BACKEND_LIVE_RESULTS_INTERVAL_QUIET` | `5` | The same while a live distance has had no change for `BACKEND_LIVE_RESULTS_QUIET_AFTER_SECONDS`; the first change brings the live interval back. It never makes a faster interval slower than itself, so the not-started pace stays as it is |
 | `BACKEND_LIVE_RESULTS_QUIET_AFTER_SECONDS` | `300` | Seconds without a change in the results before the quiet interval applies |
+| `BACKEND_LIVE_RESULTS_HOLD_SECONDS` | `12` | Seconds that replies which go back on what was sent (fewer laps, or a race gone from its distance) are held at least before the results are reset. At least 8 such replies in a row are needed as well; `0` leaves it to that number |
 | `BACKEND_VENUE_COUNTRY_CODE` | `NED` | Only venues in this country are listed |
 | `BACKEND_VENUE_DISCIPLINE` | `SpeedSkating.LongTrack` | Only venues and competitions of this discipline are listed |
 | `BACKEND_CATALOG_TTL_SECONDS` | `300` | Cache time of the competitions list (capped at one hour; venues are refetched at most once a year). Rooms of competitions that ended more than a day ago are closed within a minute |

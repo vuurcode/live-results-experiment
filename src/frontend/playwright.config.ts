@@ -56,6 +56,7 @@ export default defineConfig({
         BACKEND_LIVE_RESULTS_INTERVAL_MASS_START: '0.5',
         BACKEND_LIVE_RESULTS_INTERVAL_DISTANCE: '0.5',
         BACKEND_IDLE_GRACE_SECONDS: '0.5',
+        BACKEND_LIVE_RESULTS_HOLD_SECONDS: '0', // a test that restarts a replay sees the reset after a few replies
         BACKEND_MAX_CLIENTS_PER_IP: '1000', // every test page connects from this one address
         BACKEND_CONNECTS_PER_MINUTE: '100000',
         BACKEND_CONNECT_BURST: '1000',

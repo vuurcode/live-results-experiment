@@ -48,6 +48,7 @@ type Config struct {
 	CORSAllowedOrigins  []string      // origins whose pages may call the HTTP API from a browser; "*" = all, empty = none
 	WebSocketOrigins    []string      // origins whose pages may open the websocket (the host of the request always may); "*" or empty = all
 	IdleGrace           time.Duration // how long an empty competition keeps polling before it is closed
+	HoldFor             time.Duration // the least time replies that go back on what was sent are held, see store.Store.HoldFor
 	PingInterval        time.Duration // how often idle websocket clients are pinged, so proxies do not close a quiet connection
 
 	CatalogTTL      time.Duration // how long the competitions list is cached; venues are refetched at most once a year
@@ -107,6 +108,7 @@ func Load() Config {
 		CORSAllowedOrigins: splitList(os.Getenv("BACKEND_CORS_ALLOWED_ORIGINS")),
 		WebSocketOrigins:   splitList(os.Getenv("BACKEND_WEBSOCKET_ALLOWED_ORIGINS")),
 		IdleGrace:          time.Duration(number("BACKEND_IDLE_GRACE_SECONDS", nonNegative) * float64(time.Second)),
+		HoldFor:            Duration(number("BACKEND_LIVE_RESULTS_HOLD_SECONDS", nonNegative)),
 		PingInterval:       DefaultPingInterval,
 
 		CatalogTTL:      time.Duration(number("BACKEND_CATALOG_TTL_SECONDS", positive) * float64(time.Second)),

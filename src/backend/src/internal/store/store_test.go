@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/results"
 )
@@ -46,6 +47,19 @@ func TestACorrectionBeforeTheFirstTimeIsSent(t *testing.T) {
 	}
 }
 
+// holdFor is the time the tests that set Store.HoldFor hold replies for.
+const holdFor = 12 * time.Second
+
+// steppingClock is a clock for a store that is two seconds further each time it is read, so that HoldReplies replies
+// that go back also take longer than holdFor.
+func steppingClock() func() time.Time {
+	at := time.Unix(0, 0)
+	return func() time.Time {
+		at = at.Add(2 * time.Second)
+		return at
+	}
+}
+
 // repeat updates the store with the same reply n times and returns the last result.
 func repeat(s *Store, curr *results.Processed, n int) Result {
 	var res Result
@@ -82,6 +96,7 @@ func TestSettingNoTimeStatusDoesNotResetTheCache(t *testing.T) {
 
 func TestStoreDiff(t *testing.T) {
 	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, steppingClock()
 
 	res := s.Update(snapshot(0, false))
 	if got := types(res.Messages); got != "event_name,distance_meta,competitor_update,competitor_update" {
@@ -127,6 +142,7 @@ func TestSuppressNoTimeUpdates(t *testing.T) {
 
 func TestRaceRemovedFromItsDistanceResetsTheCache(t *testing.T) {
 	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, steppingClock()
 	s.Update(snapshot(0, false))
 	curr := snapshot(0, false)
 	curr.Distances[0].Competitors = curr.Distances[0].Competitors[:1]
@@ -192,6 +208,7 @@ func TestRacesVanishingForAMomentDoNotReset(t *testing.T) {
 
 func TestLapsThatStayDownAreAccepted(t *testing.T) {
 	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, steppingClock()
 	s.Update(snapshot(26, true))
 	for i := 1; i < HoldReplies; i++ {
 		if res := s.Update(snapshot(25, true)); !res.Held || len(res.Messages) != 0 {
@@ -263,5 +280,51 @@ func TestInvalidReasonThatFlickersOffIsHeld(t *testing.T) {
 	}
 	if got := s.Replay(); !strings.Contains(string(got[2]), `"invalid_reason":null`) {
 		t.Errorf("a reason that stays away is taken back in the end: %s", got[2])
+	}
+}
+
+// A stale answer can last longer than HoldReplies polls of a live distance: it is believed only after Store.HoldFor as well,
+// and at a slow pace only after HoldReplies replies.
+func TestRepliesThatGoBackAreHeldByCountAndByTime(t *testing.T) {
+	at := time.Unix(0, 0)
+	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, func() time.Time { return at }
+	s.Update(snapshot(3, true))
+	for waited := time.Duration(0); waited < holdFor; waited += 500 * time.Millisecond {
+		if res := s.Update(snapshot(2, true)); !res.Held {
+			t.Fatalf("a reply %v after the first that went back was believed: %+v", waited, res)
+		}
+		at = at.Add(500 * time.Millisecond)
+	}
+	if res := s.Update(snapshot(2, true)); !res.Reset {
+		t.Errorf("laps that stay down for holdFor are a reset, got %+v", res)
+	}
+
+	// a fresh reply in between starts the wait anew
+	s.Update(snapshot(1, true))
+	at = at.Add(holdFor)
+	s.Update(snapshot(2, true))
+	if res := repeat(s, snapshot(1, true), HoldReplies); !res.Held {
+		t.Errorf("the wait did not start anew: %+v", res)
+	}
+
+	s.Update(snapshot(2, true))
+	for i := 1; i < HoldReplies; i++ {
+		if res := s.Update(snapshot(1, true)); !res.Held {
+			t.Fatalf("slow reply %d was believed: %+v", i, res)
+		}
+		at = at.Add(15 * time.Second)
+	}
+	if res := s.Update(snapshot(1, true)); !res.Reset {
+		t.Errorf("HoldReplies slow replies are a reset, got %+v", res)
+	}
+}
+
+func TestATrustedStoreResetsAtOnce(t *testing.T) {
+	s := New(slog.Default())
+	s.Trusted = true
+	s.Update(snapshot(3, true))
+	if res := s.Update(snapshot(2, true)); res.Held || !res.Reset {
+		t.Errorf("held %v, reset %v", res.Held, res.Reset)
 	}
 }

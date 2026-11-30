@@ -147,11 +147,13 @@ func (m *Hub) openLocked(id string) (*room.Room, error) {
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	r := room.New(id, upstream, pace, cancel)
+	r.SetHoldFor(m.cfg.HoldFor)
 	m.rooms[id] = r
 	f := &fetch.Fetcher{URL: upstream, Sink: r, UA: m.ua, Client: m.client, Interval: r.Interval, Log: r.Log}
 	if local {
 		source := m.Local
 		f.Read = func() []byte { return source.Document(id) }
+		r.TrustReplies()
 	}
 	if !m.set.Extra(id) { // the competitions of an extra upstream are generated, so there is nothing to keep
 		if rec := m.Recorder.Open(id); rec != nil {
