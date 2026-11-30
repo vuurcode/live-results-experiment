@@ -246,6 +246,35 @@ func dropSupersededRaces(races []rawRace) []rawRace {
 	return kept
 }
 
+// minLapSeconds is the shortest time between two passings that makes them two laps. No lap is skated this fast (the
+// shortest ones, of a team sprint, take about three times as long).
+const minLapSeconds = 5
+
+// dropRepeatedLaps leaves out the laps that are a passing already listed: the data source can list one crossing of the
+// line twice, with the same race time or one a fraction apart, which would count as a lap skated. The first of them
+// stays, and the lap after a left out one gets its lap time from the laps that stay. A lap without a race time (one of
+// a marathon that was not seen) is a lap of its own.
+func dropRepeatedLaps(laps []rawLap) []rawLap {
+	kept := make([]rawLap, 0, len(laps))
+	previous := "" // the race time of the latest kept lap that has one
+	dropped := false
+	for _, lap := range laps {
+		if lap.Time != "" && previous != "" && math.Abs(parseSeconds(lap.Time)-parseSeconds(previous)) < minLapSeconds {
+			dropped = true
+			continue
+		}
+		if dropped && lap.Time != "" && lap.LapTime != "" {
+			lap.LapTime = timeBetween(previous, lap.Time)
+		}
+		if lap.Time != "" {
+			previous = lap.Time
+		}
+		dropped = false // only the lap right after a left out one counts from further back
+		kept = append(kept, lap)
+	}
+	return kept
+}
+
 // Process turns raw source data into fully computed dashboard state.
 func Process(raw *RawData) *Processed {
 	out := &Processed{Name: raw.Name}
@@ -276,7 +305,7 @@ func Process(raw *RawData) *Processed {
 		}
 		processed := make([]sortable, 0, len(races))
 		for _, race := range races {
-			laps := race.Laps
+			laps := dropRepeatedLaps(race.Laps)
 			if HidesTimes(race.InvalidReason, race.Remark) {
 				laps = nil // the laps are never sent, so the viewer cannot show them
 			}

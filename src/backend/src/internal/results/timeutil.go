@@ -1,6 +1,8 @@
 package results
 
 import (
+	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -73,4 +75,12 @@ func atof(s string) float64 {
 		return 0
 	}
 	return f
+}
+
+// timeBetween is the time from one race time to a later one, as "h:mm:ss.fffffff" like the data source writes it. It is
+// counted in whole ticks of 100 ns, so that formatTime, which truncates, does not lose a thousandth to rounding.
+func timeBetween(from, to string) string {
+	const perSecond = 10_000_000
+	ticks := int64(math.Round(parseSeconds(to)*perSecond)) - int64(math.Round(parseSeconds(from)*perSecond))
+	return fmt.Sprintf("%02d:%02d:%02d.%07d", ticks/(3600*perSecond), ticks/(60*perSecond)%60, ticks/perSecond%60, ticks%perSecond)
 }

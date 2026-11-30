@@ -212,3 +212,53 @@ func TestADistanceCanSayItIsAMassStart(t *testing.T) {
 		t.Errorf("distance = %+v", d)
 	}
 }
+
+// The data source can list one crossing of the line twice.
+func TestProcessDropsRepeatedLaps(t *testing.T) {
+	processed := func(distance rawDistance) Competitor {
+		return Process(&RawData{Distances: []rawDistance{distance}}).Distances[0].Competitors[0]
+	}
+	check := func(what string, c Competitor, total string, lapTimes ...string) {
+		t.Helper()
+		if c.TotalTime != total || c.LapsCount != len(lapTimes) || strings.Join(c.LapTimes, " ") != strings.Join(lapTimes, " ") {
+			t.Errorf("%s: total %q, laps %d %v, want %q %v", what, c.TotalTime, c.LapsCount, c.LapTimes, total, lapTimes)
+		}
+	}
+	individual := func(laps ...rawLap) rawDistance {
+		return rawDistance{ID: "d1", Name: "1000 meter", Races: []rawRace{race("1", 1, laps...)}}
+	}
+
+	check("the opening lap twice", processed(individual(
+		lap("00:00:15.3900000", "00:00:15.3900000"), lap("00:00:15.3900000", "00:00:15.3900000"),
+	)), "00:00:15.3900000", "15.390")
+
+	// each passing twice, a fraction apart: the lap after a left out one counts from the passing that stays
+	check("every passing twice", processed(individual(
+		lap("00:00:23.7500000", "00:00:23.7500000"), lap("00:00:23.8100000", "00:00:23.8100000"),
+		lap("00:01:04.3300000", "00:00:40.5200000"), lap("00:01:04.3400000", "00:00:40.5900000"),
+		lap("00:01:44.8700000", "00:00:40.5300000"),
+	)), "00:01:44.8700000", "23.750", "40.580", "40.540")
+
+	check("a passing 4.5 s later", processed(individual(
+		lap("00:00:20.0000000", "00:00:20.0000000"), lap("00:00:24.5000000", "00:00:24.5000000"),
+	)), "00:00:20.0000000", "20.000")
+
+	check("short laps are laps", processed(individual(
+		lap("00:00:20.0000000", "00:00:20.0000000"), lap("00:00:35.0000000", "00:00:15.0000000"),
+	)), "00:00:35.0000000", "20.000", "15.000")
+
+	// a marathon has laps without times for those that were not seen
+	check("laps that were not seen", processed(rawDistance{ID: "m", Name: "Marathon", MassStart: true, TotalLaps: 4, Races: []rawRace{
+		race("1", 1, lap("", ""), lap("", ""), lap("00:01:30.0000000", "00:00:30.0000000")),
+	}}), "00:01:30.0000000", "", "", "30.000")
+
+	check("a repeat before a lap that was not seen", processed(rawDistance{ID: "m", Name: "Marathon", MassStart: true, TotalLaps: 4, Races: []rawRace{
+		race("1", 1, lap("00:00:30.0000000", "00:00:30.0000000"), lap("00:00:33.0000000", "00:00:03.0000000"), lap("", ""), lap("00:01:35.0000000", "00:00:31.0000000")),
+	}}), "00:01:35.0000000", "30.000", "", "31.000")
+
+	// the warm-up lap is dropped after the repeats, which would else leave one of them as the first lap
+	check("a repeated warm-up lap", processed(rawDistance{ID: "m", Name: "Mass Start (4 ronden)", Races: []rawRace{
+		race("1", 1, lap("00:00:50.0000000", "00:00:50.0000000"), lap("00:00:50.0000000", "00:00:50.0000000"), lap("00:01:20.0000000", "00:00:30.0000000")),
+		race("2", 1), race("3", 1),
+	}}), "00:01:20.0000000", "30.000")
+}
