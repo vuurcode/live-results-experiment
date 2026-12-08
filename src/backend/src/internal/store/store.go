@@ -140,7 +140,7 @@ func (s *Store) Update(curr *results.Processed) Result {
 
 		for _, c := range d.Competitors {
 			prev, seen := s.comps[c.ID]
-			if seen && (s.holdsClearedReason(prev.comp, c) || s.holdsContradiction(prev.comp, c)) {
+			if seen && (s.holdsClearedReason(prev.comp, c) || s.holdsDoubted(d.Meta, prev.comp, c)) {
 				raceOrder = append(raceOrder, c.ID)
 				continue
 			}
@@ -218,11 +218,12 @@ func (s *Store) holdsClearedReason(prev, curr results.Competitor) bool {
 	return false
 }
 
-// holdsContradiction tells whether the reply gives other times for the laps of a race than were sent and is not yet
-// believed. The data source sometimes alternates between two versions of a race for a while, and a client would show the
-// times of one and the other in turn; a version that stays is believed after HoldReplies replies and Store.HoldFor.
-func (s *Store) holdsContradiction(prev, curr results.Competitor) bool {
-	if s.Trusted || !contradicts(prev, curr) {
+// holdsDoubted tells whether the reply changes a race that was sent in a way the data source takes back now and then,
+// and is not yet believed: it gives other times for the laps than were sent, or adds a lap beyond the distance. A client
+// would show the versions in turn when the source alternates between them; one that stays is believed after HoldReplies
+// replies in a row and Store.HoldFor.
+func (s *Store) holdsDoubted(m results.DistanceMeta, prev, curr results.Competitor) bool {
+	if s.Trusted || !contradicts(prev, curr) && !addsExtraLap(m, prev, curr) {
 		delete(s.contested, curr.ID)
 		return false
 	}
@@ -241,8 +242,11 @@ func (s *Store) holdsContradiction(prev, curr results.Competitor) bool {
 // contradicts tells whether curr has the laps of prev with another total time or another time for a lap; a time that
 // was not there yet is no contradiction.
 func contradicts(prev, curr results.Competitor) bool {
-	if curr.LapsCount != prev.LapsCount || differs(prev.TotalTime, curr.TotalTime) {
-		return curr.LapsCount == prev.LapsCount
+	if curr.LapsCount != prev.LapsCount {
+		return false
+	}
+	if differs(prev.TotalTime, curr.TotalTime) {
+		return true
 	}
 	for i := range min(len(prev.LapTimes), len(curr.LapTimes)) {
 		if differs(prev.LapTimes[i], curr.LapTimes[i]) {
@@ -250,6 +254,13 @@ func contradicts(prev, curr results.Competitor) bool {
 		}
 	}
 	return false
+}
+
+// addsExtraLap tells whether curr goes past the laps that an individual distance needs, which the source does at the
+// finish and takes back, now and then over and over, see dropsExtraLap.
+func addsExtraLap(m results.DistanceMeta, prev, curr results.Competitor) bool {
+	needed, known := m.LapsNeeded()
+	return known && prev.LapsCount <= needed && curr.LapsCount > needed
 }
 
 func differs(a, b string) bool { return a != "" && b != "" && a != b }

@@ -388,3 +388,40 @@ func TestTimesThatWereNotThereYetAreNoContradiction(t *testing.T) {
 		t.Errorf("a trusted store held a change: %+v", res)
 	}
 }
+
+// The source adds a lap beyond the distance at the finish and takes it back, in some races over and over: it is sent
+// only when it stays.
+func TestAnExtraLapThatComesAndGoesIsNotSent(t *testing.T) {
+	meters := 1000
+	with := func(laps int) *results.Processed {
+		p := snapshot(laps, true)
+		p.Distances[0].Meta.DistanceMeters = &meters
+		p.Distances[0].Competitors[0].LapTimes = make([]string, laps)
+		return p
+	}
+	at := time.Unix(0, 0)
+	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, func() time.Time { return at }
+	s.Update(with(3))
+	for range 4 * HoldReplies {
+		at = at.Add(500 * time.Millisecond)
+		if res := s.Update(with(4)); len(res.CompUpdates) != 0 {
+			t.Fatalf("the extra lap was sent: %+v", res.CompUpdates)
+		}
+		if res := s.Update(with(3)); len(res.CompUpdates) != 0 || res.Pending {
+			t.Fatalf("the laps that were sent are sent again: %+v", res)
+		}
+	}
+	for waited := time.Duration(0); ; waited += 500 * time.Millisecond {
+		at = at.Add(500 * time.Millisecond)
+		if res := s.Update(with(4)); len(res.CompUpdates) == 1 {
+			if waited < holdFor {
+				t.Errorf("an extra lap that stays was sent after %v", waited)
+			}
+			break
+		}
+		if waited > 2*holdFor {
+			t.Fatal("an extra lap that stays is never sent")
+		}
+	}
+}
