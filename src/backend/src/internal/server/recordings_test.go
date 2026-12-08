@@ -141,3 +141,20 @@ func TestInjectNeedsTheKeyAndMapsErrors(t *testing.T) {
 		t.Errorf("recordings without a store: %d", status)
 	}
 }
+
+func TestARecordingThatChangedIsNotDeletedAsDownloaded(t *testing.T) {
+	ts, name := recordingsServer(t, nil)
+	url := ts.URL + "/api/recordings/" + name
+	for query, want := range map[string]int{
+		"?bytes=1":                               http.StatusBadRequest,
+		"?bytes=x&modified=2026-03-08T10:00:00Z": http.StatusBadRequest,
+		"?bytes=1&modified=2026-03-08T10:00:00Z": http.StatusPreconditionFailed,
+	} {
+		if status, _, _ := call(t, "DELETE", url+query, "secret"); status != want {
+			t.Errorf("%s: %d, want %d", query, status, want)
+		}
+	}
+	if status, _, _ := call(t, "GET", url, "secret"); status != http.StatusOK {
+		t.Errorf("the recording is gone: %d", status)
+	}
+}

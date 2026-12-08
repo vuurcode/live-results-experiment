@@ -88,16 +88,72 @@ func TestEachDayIsARecordingOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestADayThatIsRecordedAlreadyIsNotRecordedAgain(t *testing.T) {
-	s, _ := clockedStore(t, 0)
-	s.Open("m1").Add([]byte(`{"a":1}`))
-	age(t, s, "m1_2026-03-08", 2*time.Hour)
+// A match can be quiet for longer than the settle time and go on after it.
+func TestAPackedDayIsRecordedOn(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	const name = "m1_2026-03-08"
+	r := s.Open("m1")
+	r.Add([]byte(`{"a":1}`))
+	age(t, s, name, 2*time.Hour)
 	s.Sweep()
-	r := s.Open("m1") // the match is opened again the same day
+
+	*now = now.Add(time.Hour)
+	r.Add([]byte(`{"a":1}`)) // the reply it was packed with is not stored twice
+	r.Add([]byte(`not JSON`))
+	r.Connected(1)
+	if infos, _ := s.List(); len(infos) != 1 || infos[0].State != "complete" {
+		t.Fatalf("unpacked for nothing: %+v", infos)
+	}
+	*now = now.Add(time.Second)
 	r.Add([]byte(`{"a":2}`))
-	infos, _ := s.List()
+	age(t, s, name, 2*time.Hour)
+	s.Sweep()
+	var buf bytes.Buffer
+	if err := s.Write(&buf, name); err != nil {
+		t.Fatal(err)
+	}
+	if files := readArchive(t, buf.Bytes()); len(files) != 3 { // two snapshots and the client counts
+		t.Fatalf("archive holds %v", files)
+	}
+}
+
+// An interrupted pack or unpack leaves an archive next to a folder with a part of what is in it.
+func TestPackingNeverReplacesAnArchiveWithAPartOfIt(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	const name = "m1_2026-03-08"
+	r := s.Open("m1")
+	r.Add([]byte(`{"a":1}`))
+	*now = now.Add(time.Second)
+	r.Add([]byte(`{"a":2}`))
+	dir := filepath.Join(s.dir, name)
+	first := snapshotNames(dir)[0]
+	body, err := os.ReadFile(filepath.Join(dir, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	age(t, s, name, 2*time.Hour)
+	s.Sweep()
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, first), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	age(t, s, name, 2*time.Hour)
+
+	restarted, _ := New(s.dir, 0)
+	restarted.now = s.now
+	restarted.Sweep()
+	infos, _ := restarted.List()
 	if len(infos) != 1 || infos[0].State != "complete" {
 		t.Fatalf("got %+v", infos)
+	}
+	var buf bytes.Buffer
+	if err := restarted.Write(&buf, name); err != nil {
+		t.Fatal(err)
+	}
+	if files := readArchive(t, buf.Bytes()); len(files) != 2 {
+		t.Fatalf("archive holds %v", files)
 	}
 }
 
@@ -429,5 +485,61 @@ func TestTheMarathonLogIsKeptAndAnonymizedInDownloads(t *testing.T) {
 	}
 	if got := download(); got != want {
 		t.Errorf("log of a complete recording = %q", got)
+	}
+}
+
+func TestTheClientCountsOfAPackedDayAreKept(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	const name = "m1_2026-03-08"
+	r := s.Open("m1")
+	for i := range 3 {
+		r.Connected(i + 1)
+	}
+	r.Add([]byte(`{"a":1}`))
+	age(t, s, name, 2*time.Hour)
+	s.Sweep()
+
+	restarted, err := New(s.dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.now = func() time.Time { return *now }
+	again := restarted.Open("m1")
+	again.Connected(1)
+	again.Add([]byte(`{"a":1}`)) // the unchanged reply leaves the day packed
+	*now = now.Add(time.Second)
+	again.Add([]byte(`{"a":2}`))
+	if got, err := os.ReadFile(filepath.Join(s.dir, name, clientsName)); err != nil || string(got) != "4\n3\n" {
+		t.Fatalf("clients = %q, %v", got, err)
+	}
+}
+
+func TestOnlyAnUnchangedRecordingIsDeletedAsDownloaded(t *testing.T) {
+	s, now := clockedStore(t, 0)
+	const name = "m1_2026-03-08"
+	r := s.Open("m1")
+	r.Add([]byte(`{"a":1}`))
+	going, _ := s.Info(name)
+	if err := s.DeleteUnchanged(name, going.Bytes, going.Modified); !errors.Is(err, ErrChanged) {
+		t.Fatalf("one that is going: %v", err)
+	}
+	age(t, s, name, 2*time.Hour)
+	s.Sweep()
+	listed, _ := s.Info(name)
+	if err := s.DeleteUnchanged(name, listed.Bytes+1, listed.Modified); !errors.Is(err, ErrChanged) {
+		t.Fatalf("another size: %v", err)
+	}
+	if err := s.DeleteUnchanged(name, listed.Bytes, listed.Modified.Add(time.Second)); !errors.Is(err, ErrChanged) {
+		t.Fatalf("another time: %v", err)
+	}
+	r.Add([]byte(`{"a":1}`)) // the day is open again, and still packed
+	if err := s.DeleteUnchanged(name, listed.Bytes, listed.Modified); err != nil {
+		t.Fatal(err)
+	}
+	// what comes after is recorded
+	*now = now.Add(time.Second)
+	r.Add([]byte(`{"a":2}`))
+	if infos, _ := s.List(); len(infos) != 1 || infos[0].State != "recording" || infos[0].Snapshots != 1 {
+		t.Fatalf("after the delete: %+v", infos)
 	}
 }

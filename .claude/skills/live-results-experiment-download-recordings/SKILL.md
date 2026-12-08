@@ -22,8 +22,11 @@ the key from `.agents/recordings-api-key`. It never prints the key.
 
 - Only recordings in state `complete` are taken; one still `recording` is left alone by the script. When the list has any recording that is not complete, ask the user what to do with it (wait, download it anyway as a partial copy, or leave it) before finishing, and do nothing to it without the answer.
 - Each download goes to a scratch folder in `.agents/`, is checked with `gzip -t`, and is compared with the local copy
-  when one exists. A server recording is deleted only after the local copy is byte-identical to the download. A different
-  local copy with the same name is never overwritten and the server one is kept.
+  when one exists. A server recording is deleted only after the local copy holds everything in the download, and only
+  when its list entry has not changed since before the download. The delete names that entry, so the server also refuses
+  one that changed in between.
+- A day that gets more replies after it was deleted is a new recording with the same name. `scripts/merge.py` adds it to
+  the local copy. When a snapshot of the same name differs, nothing is combined and the server recording is kept.
 - Requests with the right key are not rate limited; only wrong or missing keys are (20 a minute). A 429 therefore means the key is wrong or missing.
 
 ## Afterwards

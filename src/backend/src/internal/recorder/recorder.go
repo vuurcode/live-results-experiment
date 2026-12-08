@@ -1,9 +1,9 @@
 // Package recorder keeps the replies of the live results API for later replay. Each UTC day of a match is a recording
 // of its own, named <id>_<date>: a folder of snapshots, one file per reply that differs from the one before (the
 // layout the mockserver replays from, named by UTC time so that filename order is time order). A folder stays as it
-// is for an hour after its last snapshot, so that a match whose live timing drops or restarts carries on in the same
-// recording. After that Sweep packs it into <name>.tar.gz, which extracts to that same layout. A day that has an
-// archive is wrapped up and is not recorded again. Recordings older than the retention are removed.
+// is for an hour after its last change, after which Sweep packs it into <name>.tar.gz, which extracts to that same
+// layout. A match can be quiet for longer than that and still go on, so a packed day that gets another reply is
+// unpacked and recorded on. Recordings older than the retention are removed.
 package recorder
 
 import (
@@ -31,6 +31,8 @@ import (
 var (
 	// ErrNotFound means nothing is stored for the id.
 	ErrNotFound = errors.New("no recording with this id")
+	// ErrChanged means the recording is not, or no longer, the one the caller described.
+	ErrChanged = errors.New("the recording has changed")
 	// ErrBadID means the id could not name a recording.
 	ErrBadID = errors.New("invalid recording id")
 
@@ -98,7 +100,9 @@ type Recording struct {
 	day     string
 	dir     string
 	last    []byte // the latest snapshot, to leave out replies that did not change
-	skip    bool   // the day is not recorded: it has an archive already, or was deleted
+	skip    bool   // the day is not recorded: it was deleted, or its archive cannot be unpacked
+	sealed  bool   // the day is packed and nothing has come in that it lacks, so there is no folder to write to
+	unread  bool   // the counts of the day's clients file are not yet added to connections and peak
 	period  []byte // the competition's start and end as they are written to the meta file; nil until they are known
 	written []byte // what the meta file of the open day holds
 
@@ -127,32 +131,55 @@ func (s *Store) Open(id string) *Recording {
 
 func (s *Store) archive(name string) string { return filepath.Join(s.dir, name+archiveExt) }
 
+// openLocked opens the day of a reply that comes in at now, and reports whether it is recorded.
+func (r *Recording) openLocked(now time.Time) bool {
+	if r.closed.Load() {
+		return false
+	}
+	if day := now.Format(time.DateOnly); !r.started || day != r.day {
+		r.begin(day)
+	}
+	return !r.skip
+}
+
 // begin opens the recording of a day.
 func (r *Recording) begin(day string) {
 	r.name = r.id + "_" + day
 	r.day, r.dir = day, filepath.Join(r.store.dir, r.name)
-	r.started, r.skip, r.last, r.written, r.clients = true, false, nil, nil, ""
+	r.started, r.skip, r.sealed, r.last, r.written, r.clients = true, false, false, nil, nil, ""
 	if r.day != r.counted {
 		if r.counted != "" { // a later day starts from zero; the first one keeps the clients that came before it
 			r.connections, r.peak = 0, 0
 		}
-		r.counted = r.day
-		r.readClients()
+		r.counted, r.unread = r.day, true
 	}
-	if _, err := os.Stat(r.store.archive(r.name)); err == nil {
-		// A packed day is complete, except for a marathon: it keeps its id when its forwarder comes back, however
-		// long it was away.
-		if !strings.HasPrefix(r.id, marathon.IDPrefix) {
-			r.skip = true
-			return
-		}
-		if err := r.store.unpack(r.name); err != nil {
-			slog.Error("Recording failed, the day cannot be unpacked", "recording", r.name, "err", err)
-			r.skip = true
-			return
-		}
+	if r.store.packed(r.name) {
+		r.sealed, r.last = true, r.store.latestOf(r.name+archiveExt)
+		return
 	}
-	r.last = r.latestOnDisk()
+	r.readClients()
+	r.last = latestSnapshot(r.dir)
+}
+
+// unsealLocked unpacks the day when it is packed, and reports whether it can be written to.
+func (r *Recording) unsealLocked() bool {
+	if !r.sealed {
+		return true
+	}
+	if err := r.store.unpack(r.name); err != nil {
+		slog.Error("Recording failed, the day cannot be unpacked", "recording", r.name, "err", err)
+		r.skip = true
+		return false
+	}
+	r.sealed = false
+	r.readClients()
+	return true
+}
+
+// packed reports whether there is an archive of a recording.
+func (s *Store) packed(name string) bool {
+	_, err := os.Stat(s.archive(name))
+	return err == nil
 }
 
 // unpack turns <name>.tar.gz back into the folder it was packed from. The archive is removed last, so that nothing is
@@ -215,14 +242,8 @@ func (r *Recording) Add(body []byte) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed.Load() {
-		return
-	}
-	if day := r.store.now().UTC().Format(time.DateOnly); !r.started || day != r.day {
-		r.started = false
-		r.begin(day)
-	}
-	if r.skip {
+	now := r.store.now().UTC()
+	if !r.openLocked(now) {
 		return
 	}
 	// stored as it came, so that the final results can be served with the names; a download is anonymised. A reply
@@ -236,11 +257,14 @@ func (r *Recording) Add(body []byte) {
 		r.writeClientsLocked()
 		return
 	}
+	if !r.unsealLocked() {
+		return
+	}
 	if err := os.MkdirAll(r.dir, 0o750); err != nil {
 		slog.Error("Recording failed", "competition", r.id, "err", err)
 		return
 	}
-	name := filepath.Join(r.dir, r.store.now().UTC().Format(snapshotTime)+snapshotExt)
+	name := filepath.Join(r.dir, now.Format(snapshotTime)+snapshotExt)
 	// written under another name first, so that a download never reads half a snapshot
 	if err := writeFile(name, body); err != nil {
 		slog.Error("Recording failed", "competition", r.id, "err", err)
@@ -259,15 +283,8 @@ func (r *Recording) AddMessages(session string, messages []string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed.Load() {
-		return
-	}
 	now := r.store.now().UTC()
-	if day := now.Format(time.DateOnly); !r.started || day != r.day {
-		r.started = false
-		r.begin(day)
-	}
-	if r.skip {
+	if !r.openLocked(now) || !r.unsealLocked() {
 		return
 	}
 	var lines bytes.Buffer
@@ -334,8 +351,12 @@ func (r *Recording) Connected(active int) {
 	r.writeClientsLocked()
 }
 
-// readClients adds the counts a restart left in the clients file of the day.
+// readClients adds the counts a restart left in the clients file of the day, once.
 func (r *Recording) readClients() {
+	if !r.unread {
+		return
+	}
+	r.unread = false
 	b, err := os.ReadFile(filepath.Join(r.dir, clientsName))
 	if err != nil {
 		return
@@ -349,7 +370,7 @@ func (r *Recording) readClients() {
 
 // writeClientsLocked writes the counts to the clients file of the open day when they changed.
 func (r *Recording) writeClientsLocked() {
-	if !r.started || r.skip || r.connections == 0 {
+	if !r.started || r.skip || r.sealed || r.connections == 0 {
 		return
 	}
 	text := fmt.Sprintf("%d\n%d\n", r.connections, r.peak)
@@ -369,7 +390,7 @@ func (r *Recording) writeClientsLocked() {
 
 // writeMetaLocked writes the period to the meta file of the open day when that holds something else.
 func (r *Recording) writeMetaLocked() {
-	if r.period == nil || bytes.Equal(r.period, r.written) {
+	if r.sealed || r.period == nil || bytes.Equal(r.period, r.written) {
 		return
 	}
 	if err := writeFile(filepath.Join(r.dir, metaName), r.period); err != nil {
@@ -379,23 +400,13 @@ func (r *Recording) writeMetaLocked() {
 	r.written = r.period
 }
 
-// packLocked packs the open day, if there is one, and leaves the recording without one.
-func (r *Recording) packLocked() {
-	if !r.started {
-		return
-	}
-	r.started = false
-	if err := r.store.pack(r.name); err != nil {
-		slog.Error("Packing the recording failed", "recording", r.name, "err", err)
-	}
-}
-
-func (r *Recording) latestOnDisk() []byte {
-	names := snapshotNames(r.dir)
+// latestSnapshot reads the newest snapshot of a folder, nil when it has none.
+func latestSnapshot(dir string) []byte {
+	names := snapshotNames(dir)
 	if len(names) == 0 {
 		return nil
 	}
-	b, _ := os.ReadFile(filepath.Join(r.dir, names[len(names)-1]))
+	b, _ := os.ReadFile(filepath.Join(dir, names[len(names)-1])) //nolint:gosec // the recording's own folder
 	return b
 }
 
@@ -420,7 +431,7 @@ func snapshotNames(dir string) []string {
 	return names
 }
 
-// Finish ends the recording of a match that is over. Its folder is packed by Sweep once it has been quiet for an hour.
+// Finish ends the recording of a match that is over. Its folder is packed by Sweep once it has been idle for an hour.
 func (s *Store) Finish(id string) {
 	if s == nil {
 		return
@@ -438,6 +449,13 @@ func (s *Store) Finish(id string) {
 // snapshots and without the log of a marathon leaves nothing behind.
 func (s *Store) pack(name string) error {
 	dir := filepath.Join(s.dir, name)
+	// A folder next to an archive is what an interrupted pack or unpack leaves: it may hold only a part of the day,
+	// so it is made whole before it replaces the archive.
+	if s.packed(name) {
+		if err := s.unpack(name); err != nil {
+			return err
+		}
+	}
 	names := snapshotNames(dir)
 	if len(names) == 0 && !hasLog(dir) {
 		return os.RemoveAll(dir)
@@ -591,29 +609,36 @@ func (s *Store) List() ([]Info, error) {
 		}
 		switch {
 		case e.IsDir() && nameRe.MatchString(e.Name()):
-			info := Info{ID: e.Name(), State: "recording", Modified: fi.ModTime()}
-			for _, n := range snapshotNames(filepath.Join(s.dir, e.Name())) {
-				if sfi, err := os.Stat(filepath.Join(s.dir, e.Name(), n)); err == nil {
-					info.Snapshots++
-					info.Bytes += sfi.Size()
-					if sfi.ModTime().After(info.Modified) {
-						info.Modified = sfi.ModTime()
-					}
-				}
-			}
-			if fi, err := os.Stat(filepath.Join(s.dir, e.Name(), logName)); err == nil {
-				info.Bytes += fi.Size()
-				if fi.ModTime().After(info.Modified) {
-					info.Modified = fi.ModTime()
-				}
-			}
-			out = append(out, info)
+			out = append(out, s.folderInfo(e.Name(), fi.ModTime()))
 		case strings.HasSuffix(e.Name(), archiveExt) && nameRe.MatchString(strings.TrimSuffix(e.Name(), archiveExt)):
 			out = append(out, Info{ID: strings.TrimSuffix(e.Name(), archiveExt), State: "complete", Bytes: fi.Size(), Modified: fi.ModTime()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// folderInfo describes the folder of a recording that was itself changed at modified.
+func (s *Store) folderInfo(name string, modified time.Time) Info {
+	info := Info{ID: name, State: "recording", Modified: modified}
+	add := func(file string) bool {
+		fi, err := os.Stat(filepath.Join(s.dir, name, file))
+		if err != nil {
+			return false
+		}
+		info.Bytes += fi.Size()
+		if fi.ModTime().After(info.Modified) {
+			info.Modified = fi.ModTime()
+		}
+		return true
+	}
+	for _, n := range snapshotNames(filepath.Join(s.dir, name)) {
+		if add(n) {
+			info.Snapshots++
+		}
+	}
+	add(logName)
+	return info
 }
 
 // Latest returns the newest snapshot stored for a competition, over all its days, or nil when there is none. After a
@@ -647,13 +672,7 @@ func (s *Store) Latest(id string) []byte {
 // latestOf reads the newest snapshot of the folder or the packed file called entry.
 func (s *Store) latestOf(entry string) []byte {
 	if !strings.HasSuffix(entry, archiveExt) {
-		dir := filepath.Join(s.dir, entry)
-		names := snapshotNames(dir)
-		if len(names) == 0 {
-			return nil
-		}
-		b, _ := os.ReadFile(filepath.Join(dir, names[len(names)-1])) //nolint:gosec // the recording's own folder
-		return b
+		return latestSnapshot(filepath.Join(s.dir, entry))
 	}
 	f, err := os.Open(filepath.Join(s.dir, entry)) //nolint:gosec // the store's own folder
 	if err != nil {
@@ -762,31 +781,46 @@ func (s *Store) Delete(name string) error {
 	return nil
 }
 
-// Sweep packs the folders that have had no snapshot for an hour and removes the recordings that are older than the
+// DeleteUnchanged removes a complete recording that still has the size and the time of last change that List gave for
+// it, and returns ErrChanged for one that does not. Unlike Delete it never leaves a part of the day unrecorded: a reply
+// that follows starts a new recording.
+func (s *Store) DeleteUnchanged(name string, size int64, modified time.Time) error {
+	if err := s.Exists(name); err != nil {
+		return err
+	}
+	r := s.Open(competitionOf(name))
+	r.mu.Lock() // no reply unpacks the day between the check and the removal
+	defer r.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(s.dir, name)); !errors.Is(err, os.ErrNotExist) {
+		return ErrChanged
+	}
+	fi, err := os.Stat(s.archive(name))
+	if err != nil || fi.Size() != size || !fi.ModTime().Equal(modified) {
+		return ErrChanged
+	}
+	if err := os.Remove(s.archive(name)); err != nil {
+		return fmt.Errorf("remove archive: %w", err)
+	}
+	if r.name == name {
+		r.started = false
+	}
+	return nil
+}
+
+// competitionOf is the competition id in the name of a recording.
+func competitionOf(name string) string { return name[:len(name)-len("_"+time.DateOnly)] }
+
+// Sweep packs the folders that have not changed for an hour and removes the recordings that are older than the
 // retention. It is meant to run regularly.
 func (s *Store) Sweep() {
-	open := map[string]bool{}
-	for _, r := range s.recordings() {
-		r.mu.Lock()
-		if r.started && s.idle(r.name) {
-			r.packLocked()
-		}
-		if r.started {
-			open[r.name] = true
-		}
-		r.mu.Unlock()
-	}
-
 	infos, err := s.List()
 	if err != nil {
 		slog.Error("Sweeping the recordings failed", "err", err)
 		return
 	}
 	for _, i := range infos {
-		if i.State == "recording" && !open[i.ID] && s.now().Sub(i.Modified) > settle {
-			if err := s.pack(i.ID); err != nil {
-				slog.Error("Packing the recording failed", "recording", i.ID, "err", err)
-			}
+		if i.State == "recording" && s.now().Sub(i.Modified) > settle {
+			s.settleDay(i.ID)
 		}
 	}
 	if s.retention <= 0 {
@@ -802,10 +836,27 @@ func (s *Store) Sweep() {
 	}
 }
 
-// idle reports whether the folder of a recording has had no snapshot for the settle time.
+// settleDay packs the folder of a recording that is idle. It holds the recording of the match meanwhile, so that no
+// reply is added to, and no archive unpacked into, a folder that is being packed.
+func (s *Store) settleDay(name string) {
+	r := s.Open(competitionOf(name))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !s.idle(name) { // a reply may have come in since the folder was listed
+		return
+	}
+	if r.started && r.name == name {
+		r.started = false
+	}
+	if err := s.pack(name); err != nil {
+		slog.Error("Packing the recording failed", "recording", name, "err", err)
+	}
+}
+
+// idle reports whether the folder of a recording has not changed for the settle time.
 func (s *Store) idle(name string) bool {
-	i, err := s.Info(name)
-	return err == nil && i.State == "recording" && s.now().Sub(i.Modified) > settle
+	fi, err := os.Stat(filepath.Join(s.dir, name))
+	return err == nil && fi.IsDir() && s.now().Sub(s.folderInfo(name, fi.ModTime()).Modified) > settle
 }
 
 // recordings returns the recordings that are open, so that they can be worked on without holding the store's lock.

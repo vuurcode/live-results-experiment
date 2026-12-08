@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/vuurcode/live-results-experiment/backend/internal/catalog"
 	"github.com/vuurcode/live-results-experiment/backend/internal/ratelimit"
@@ -84,11 +86,24 @@ func (a *RecordingsAPI) remove(w http.ResponseWriter, req *http.Request) {
 	if !a.exists(w, id) {
 		return
 	}
-	if err := a.Store.Delete(id); err != nil {
-		http.Error(w, "cannot delete the recording", http.StatusInternalServerError)
-		return
+	remove := func() error { return a.Store.Delete(id) }
+	if q := req.URL.Query(); q.Has("bytes") || q.Has("modified") {
+		size, serr := strconv.ParseInt(q.Get("bytes"), 10, 64)
+		modified, merr := time.Parse(time.RFC3339Nano, q.Get("modified"))
+		if serr != nil || merr != nil {
+			http.Error(w, "bytes and modified must be those of the list", http.StatusBadRequest)
+			return
+		}
+		remove = func() error { return a.Store.DeleteUnchanged(id, size, modified) }
 	}
-	w.WriteHeader(http.StatusNoContent)
+	switch err := remove(); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, recorder.ErrChanged):
+		http.Error(w, err.Error(), http.StatusPreconditionFailed)
+	default:
+		http.Error(w, "cannot delete the recording", http.StatusInternalServerError)
+	}
 }
 
 // exists answers 400 or 404 and returns false when there is no recording under id.
