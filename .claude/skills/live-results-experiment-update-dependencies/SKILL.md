@@ -45,7 +45,7 @@ go mod verify
 
 ## 3. Container images
 
-- `Containerfile` (dev image): `NODE_VERSION`, `GO_VERSION`, `PYTHON_VERSION`, `PLAYWRIGHT_VERSION`.
+- `Containerfile` (dev image): `NODE_VERSION`, `GO_VERSION`, `GOLANGCI_LINT_VERSION`, `PYTHON_VERSION`, `PLAYWRIGHT_VERSION`.
 - `prod/Containerfile` and `src/mockserver/Containerfile`: base images, the Go ones pinned by `@sha256` digest. Look up the
   new tag's digest (`docker buildx imagetools inspect <image>:<tag>` or the registry) and replace tag and digest together.
 - Keep Go equal in the dev image, both prod stages and the mockserver image. Node: Angular supports only the even-numbered
@@ -60,7 +60,7 @@ go mod verify
   `gh api repos/owner/repo/git/ref/tags/<tag>`; resolve annotated tags to their commit.
 - An action can live in a subpath of its repository (`owner/repo/sub@<sha>`, such as `digitalocean/app_action/deploy`). The
   releases and tags belong to `owner/repo`, so look them up there, without the subpath.
-- Tool versions given as inputs, such as the `golangci-lint` `version:` in both Go jobs, move together and with the Go version, and with the `golangci-lint` version in `.githooks/pre-commit`.
+- Tool versions given as inputs, such as the `golangci-lint` `version:` in both Go jobs, move together and with the Go version, and with the `golangci-lint` version in `.githooks/pre-commit` and `GOLANGCI_LINT_VERSION` in `Containerfile`.
 - Check with `actionlint` when it is installed.
 
 ## Finishing

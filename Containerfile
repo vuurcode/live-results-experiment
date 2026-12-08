@@ -1,9 +1,12 @@
 ARG PYTHON_VERSION="3.14"
 ARG NODE_VERSION="24"
 ARG GO_VERSION="1.27.4"
+# the version CI (.github/workflows/ci.yml) and .githooks/pre-commit run
+ARG GOLANGCI_LINT_VERSION="2.15.0"
 
 FROM node:${NODE_VERSION}-slim AS node
 FROM golang:${GO_VERSION} AS go
+FROM golangci/golangci-lint:v${GOLANGCI_LINT_VERSION} AS golangci-lint
 
 # Single dev container: Claude Code + Go mockserver + Go backend + Angular dev server.
 # The production image is built from prod/Containerfile and contains none of this.
@@ -35,6 +38,7 @@ RUN npx --yes playwright@${PLAYWRIGHT_VERSION} install --with-deps chromium \
 
 # Go toolchain from the official image (backend and mockserver are Go; modules are verified against go.sum)
 COPY --from=go /usr/local/go /usr/local/go
+COPY --from=golangci-lint /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 
 RUN curl -fsSL https://claude.ai/install.sh -o /tmp/install.sh \
     && bash /tmp/install.sh \
