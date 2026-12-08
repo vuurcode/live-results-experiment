@@ -328,3 +328,63 @@ func TestATrustedStoreResetsAtOnce(t *testing.T) {
 		t.Errorf("held %v, reset %v", res.Held, res.Reset)
 	}
 }
+
+// contested is a reply with the laps and times of the first competitor of snapshot, with the lap times given.
+func contested(total string, laps ...string) *results.Processed {
+	p := snapshot(len(laps), true)
+	p.Distances[0].Competitors[0].TotalTime = total
+	p.Distances[0].Competitors[0].LapTimes = laps
+	return p
+}
+
+// The data source alternates between two versions of a race now and then; neither is sent in turn.
+func TestAlternatingVersionsOfARaceAreHeld(t *testing.T) {
+	at := time.Unix(0, 0)
+	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, func() time.Time { return at }
+	a, b := contested("00:00:50.000", "15.000", "35.000"), contested("00:01:04.000", "15.000", "49.000")
+	s.Update(a)
+	for range 4 * HoldReplies {
+		at = at.Add(500 * time.Millisecond)
+		if res := s.Update(b); len(res.CompUpdates) != 0 {
+			t.Fatalf("the other version was sent: %+v", res.CompUpdates)
+		}
+		if res := s.Update(a); len(res.CompUpdates) != 0 || res.Pending {
+			t.Fatalf("the version that was sent is sent again: %+v", res)
+		}
+	}
+}
+
+func TestAVersionThatStaysIsBelievedInTheEnd(t *testing.T) {
+	at := time.Unix(0, 0)
+	s := New(slog.Default())
+	s.HoldFor, s.Now = holdFor, func() time.Time { return at }
+	s.Update(contested("00:00:50.000", "15.000", "35.000"))
+	b := contested("00:00:49.000", "15.000", "34.000")
+	var res Result
+	waited := time.Duration(0)
+	for ; waited < 2*holdFor; waited += 500 * time.Millisecond {
+		at = at.Add(500 * time.Millisecond)
+		if res = s.Update(b); len(res.CompUpdates) == 1 {
+			break
+		}
+		if !res.Pending {
+			t.Fatalf("the next reply is not looked at: %+v", res)
+		}
+	}
+	if len(res.CompUpdates) != 1 || waited < holdFor {
+		t.Errorf("sent after %v: %+v", waited, res.CompUpdates)
+	}
+}
+
+func TestTimesThatWereNotThereYetAreNoContradiction(t *testing.T) {
+	s := New(slog.Default())
+	s.Update(contested("", "15.000", ""))
+	if res := s.Update(contested("00:00:50.000", "15.000", "35.000")); len(res.CompUpdates) != 1 {
+		t.Errorf("a time that fills in was held: %+v", res)
+	}
+	s.Trusted = true
+	if res := s.Update(contested("00:00:49.000", "15.000", "34.000")); len(res.CompUpdates) != 1 {
+		t.Errorf("a trusted store held a change: %+v", res)
+	}
+}

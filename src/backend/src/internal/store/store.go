@@ -32,10 +32,11 @@ type Store struct {
 	comps     map[string]compEntry
 	distOrder []string
 	raceOrder []string
-	held      int            // how many replies in a row went back on what was sent, and were held
-	heldSince time.Time      // when the first of those replies came
-	cleared   map[string]int // per race, how many replies in a row lacked the invalid reason that was sent, and were held
-	log       *slog.Logger   // carries the competition the store belongs to
+	held      int                // how many replies in a row went back on what was sent, and were held
+	heldSince time.Time          // when the first of those replies came
+	cleared   map[string]int     // per race, how many replies in a row lacked the invalid reason that was sent, and were held
+	contested map[string]contest // per race, the replies in a row that took back times that were sent, and were held
+	log       *slog.Logger       // carries the competition the store belongs to
 	// Trusted says that no reply is ever stale, as those the backend builds itself, so one that goes back on what was
 	// sent resets the cache at once.
 	Trusted bool
@@ -43,6 +44,12 @@ type Store struct {
 	HoldFor time.Duration
 	// Now is the clock that times how long replies are held.
 	Now func() time.Time
+}
+
+// contest is a run of replies that contradict the times of a race that were sent.
+type contest struct {
+	held  int
+	since time.Time
 }
 
 func New(log *slog.Logger) *Store {
@@ -58,13 +65,15 @@ func (s *Store) clear() {
 	s.distOrder = nil
 	s.raceOrder = nil
 	s.cleared = map[string]int{}
+	s.contested = map[string]contest{}
 }
 
 // HoldReplies is how many replies in a row have to go back on what was sent before the cache is reset, and the first of
 // them has to be at least Store.HoldFor ago. The data source now and then answers with an older version of the results,
 // for up to about ten seconds, and acting on one of those would make every client step back and forward again. The time
 // decides at the pace of a live distance, the number at the slower paces. HoldReplies replies in a row also have to
-// leave out an invalid reason (DNS, DQ, ...) that was sent before it is taken back.
+// leave out an invalid reason (DNS, DQ, ...) that was sent before it is taken back, and the same goes for replies that
+// give a race, with the laps it had, other times than were sent.
 const HoldReplies = 8
 
 // Result is what an update changed.
@@ -131,7 +140,7 @@ func (s *Store) Update(curr *results.Processed) Result {
 
 		for _, c := range d.Competitors {
 			prev, seen := s.comps[c.ID]
-			if seen && s.holdsClearedReason(prev.comp, c) {
+			if seen && (s.holdsClearedReason(prev.comp, c) || s.holdsContradiction(prev.comp, c)) {
 				raceOrder = append(raceOrder, c.ID)
 				continue
 			}
@@ -161,7 +170,7 @@ func (s *Store) Update(curr *results.Processed) Result {
 
 	s.distOrder = distOrder
 	s.raceOrder = raceOrder
-	res.Pending = len(s.cleared) > 0
+	res.Pending = len(s.cleared) > 0 || len(s.contested) > 0
 	res.Messages = append(res.Messages, compMessages...)
 	return res
 }
@@ -208,6 +217,42 @@ func (s *Store) holdsClearedReason(prev, curr results.Competitor) bool {
 	delete(s.cleared, curr.ID)
 	return false
 }
+
+// holdsContradiction tells whether the reply gives other times for the laps of a race than were sent and is not yet
+// believed. The data source sometimes alternates between two versions of a race for a while, and a client would show the
+// times of one and the other in turn; a version that stays is believed after HoldReplies replies and Store.HoldFor.
+func (s *Store) holdsContradiction(prev, curr results.Competitor) bool {
+	if s.Trusted || !contradicts(prev, curr) {
+		delete(s.contested, curr.ID)
+		return false
+	}
+	c := s.contested[curr.ID]
+	if c.held == 0 {
+		c.since = s.Now()
+	}
+	if c.held++; c.held < HoldReplies || s.Now().Sub(c.since) < s.HoldFor {
+		s.contested[curr.ID] = c
+		return true
+	}
+	delete(s.contested, curr.ID)
+	return false
+}
+
+// contradicts tells whether curr has the laps of prev with another total time or another time for a lap; a time that
+// was not there yet is no contradiction.
+func contradicts(prev, curr results.Competitor) bool {
+	if curr.LapsCount != prev.LapsCount || differs(prev.TotalTime, curr.TotalTime) {
+		return curr.LapsCount == prev.LapsCount
+	}
+	for i := range min(len(prev.LapTimes), len(curr.LapTimes)) {
+		if differs(prev.LapTimes[i], curr.LapTimes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func differs(a, b string) bool { return a != "" && b != "" && a != b }
 
 // hasOutcome tells whether the race carries a remark or invalid reason (DNF, DQ, ...) that explains its laps.
 func hasOutcome(c results.Competitor) bool {
