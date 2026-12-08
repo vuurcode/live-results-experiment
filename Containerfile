@@ -1,6 +1,6 @@
 ARG PYTHON_VERSION="3.14"
 ARG NODE_VERSION="24"
-ARG GO_VERSION="1.27.4"
+ARG GO_VERSION="1.27.5"
 # the version CI (.github/workflows/ci.yml) and .githooks/pre-commit run
 ARG GOLANGCI_LINT_VERSION="2.15.0"
 
