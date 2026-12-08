@@ -234,3 +234,26 @@ func TestFinishedCompetitionsServeTheirFinalResults(t *testing.T) {
 		t.Error("a competition still to come has no results")
 	}
 }
+
+func TestTheCompetitionsOfTodayStayOnTodayAtAnyHour(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct{ name, now, later, done string }{
+		{"midday", "2026-12-01T10:00:00Z", "2026-12-01T11:30:00Z", "2026-12-01T07:00:00Z"},
+		{"23:50 in Amsterdam: a start 90 minutes on is moved back", "2026-12-01T22:50:00Z", "2026-12-01T22:59:00Z", "2026-12-01T19:50:00Z"},
+		{"00:30 in Amsterdam: an end 3 hours back is moved on", "2026-12-01T23:30:00Z", "2026-12-02T01:00:00Z", "2026-12-01T23:01:00Z"},
+	} {
+		now := at(tc.now)
+		if got := withinToday(now.Add(90*time.Minute), now); !got.Equal(at(tc.later)) {
+			t.Errorf("%s: later %s, want %s", tc.name, got.UTC().Format(time.RFC3339), tc.later)
+		}
+		if got := withinToday(now.Add(-3*time.Hour), now); !got.Equal(at(tc.done)) {
+			t.Errorf("%s: done %s, want %s", tc.name, got.UTC().Format(time.RFC3339), tc.done)
+		}
+	}
+}

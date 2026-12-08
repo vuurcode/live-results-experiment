@@ -40,6 +40,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the scratch container has no zoneinfo
 )
 
 var competitionIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -521,6 +522,30 @@ func (s *server) handleVenues(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(list)
 }
 
+// listZone is the time zone the competitions of the list are in, which decides on what day they are.
+var listZone = func() *time.Location {
+	loc, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}()
+
+// withinToday moves t to the day of now in listZone when it falls on another one, to a minute from its edge, so that the
+// competitions that are to be of today stay so at any hour.
+func withinToday(t, now time.Time) time.Time {
+	y, m, d := now.In(listZone).Date()
+	first := time.Date(y, m, d, 0, 1, 0, 0, listZone)
+	last := time.Date(y, m, d+1, 0, 0, 0, 0, listZone).Add(-time.Minute)
+	switch {
+	case t.Before(first):
+		return first
+	case t.After(last):
+		return last
+	}
+	return t
+}
+
 // handleCompetitions lists every available competition as running today, plus a few
 // synthetic ones that the backend's filters must drop or keep out of "today".
 func (s *server) handleCompetitions(w http.ResponseWriter, _ *http.Request) {
@@ -558,10 +583,10 @@ func (s *server) handleCompetitions(w http.ResponseWriter, _ *http.Request) {
 		comp("mock-tomorrow", "Mock competition tomorrow", "DEV", now.Add(day), now.Add(day+3*time.Hour)),
 		comp("mock-last-week", "Mock competition last week", "DEV", now.Add(-7*day), now.Add(-7*day+3*time.Hour)),
 		comp("mock-other-venue", "Mock competition elsewhere", "OTH", now.Add(-time.Hour), now.Add(3*time.Hour)),
-		comp("mock-later-1", "Mock competition later today", "DEV", now.Add(90*time.Minute), now.Add(3*time.Hour)),
-		comp("mock-later-2", "Mock competition this evening", "DEV", now.Add(2*time.Hour), now.Add(4*time.Hour)),
-		comp("mock-done-1", "Mock competition finished this morning", "DEV", now.Add(-5*time.Hour), now.Add(-3*time.Hour)),
-		comp("mock-done-2", "Mock competition finished earlier", "DEV", now.Add(-4*time.Hour), now.Add(-2*time.Hour)),
+		comp("mock-later-1", "Mock competition later today", "DEV", withinToday(now.Add(90*time.Minute), now), now.Add(3*time.Hour)),
+		comp("mock-later-2", "Mock competition this evening", "DEV", withinToday(now.Add(2*time.Hour), now), now.Add(4*time.Hour)),
+		comp("mock-done-1", "Mock competition finished this morning", "DEV", withinToday(now.Add(-5*time.Hour), now), withinToday(now.Add(-3*time.Hour), now)),
+		comp("mock-done-2", "Mock competition finished earlier", "DEV", withinToday(now.Add(-4*time.Hour), now), withinToday(now.Add(-2*time.Hour), now)),
 	)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(list)
