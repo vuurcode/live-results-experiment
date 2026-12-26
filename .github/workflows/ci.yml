@@ -53,7 +53,7 @@ jobs:
         with:
           go-version-file: src/backend/src/go.mod
           cache-dependency-path: src/backend/src/go.sum
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           working-directory: src/backend/src
@@ -77,7 +77,7 @@ jobs:
         with:
           go-version-file: src/mockserver/go.mod
           cache-dependency-path: src/mockserver/go.mod # standard library only: no go.sum, so the build cache is keyed on go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           working-directory: src/mockserver
@@ -100,7 +100,7 @@ jobs:
         with:
           go-version-file: src/dts/go.mod
           cache-dependency-path: src/dts/go.mod # standard library only: no go.sum, so the build cache is keyed on go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           working-directory: src/dts
@@ -123,7 +123,7 @@ jobs:
         with:
           go-version-file: src/marathon-live-results-forwarder/go.mod
           cache-dependency-path: src/marathon-live-results-forwarder/go.mod # standard library only: no go.sum, so the build cache is keyed on go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           working-directory: src/marathon-live-results-forwarder
